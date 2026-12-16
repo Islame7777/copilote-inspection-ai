@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="240" viewBox="0 0 1200 240" role="img" aria-labelledby="title desc">
+  <title id="title">Vistara Industria</title>
+  <desc id="desc">Copilote local d’inspection industrielle</desc>
+  <rect width="1200" height="240" rx="28" fill="#FBF7EF"/>
+  <path d="M0 0h16v240H0z" fill="#3A1F3D"/>
+  <circle cx="122" cy="120" r="54" fill="#3A1F3D"/>
+  <circle cx="122" cy="120" r="31" fill="none" stroke="#FBF7EF" stroke-width="6"/>
+  <path d="m98 127 17-18 12 13 22-27" fill="none" stroke="#7C9A8A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="218" y="112" font-family="Georgia,serif" font-size="54" fill="#3A1F3D">Vistara Industria</text>
+  <text x="222" y="158" font-family="Arial,sans-serif" font-size="22" letter-spacing="3" fill="#6B5B6D">COPILOTE D’INSPECTION · TRAITEMENT LOCAL</text>
+  <path d="M986 180c35-54 75-54 111 0" fill="none" stroke="#E9D8B4" stroke-width="9" stroke-linecap="round"/>
+</svg>

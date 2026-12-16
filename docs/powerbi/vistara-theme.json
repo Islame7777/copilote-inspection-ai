@@ -1,0 +1,8 @@
+{
+  "name": "Vistara Industria — Ivoire & Aubergine",
+  "dataColors": ["#3A1F3D", "#7C9A8A", "#C9A96E", "#8B748D", "#D8B7A6", "#6B5B6D"],
+  "background": "#FBF7EF",
+  "foreground": "#3A1F3D",
+  "tableAccent": "#7C9A8A",
+  "visualStyles": { "*": { "*": { "title": [{ "color": { "solid": { "color": "#3A1F3D" } } }], "background": [{ "color": { "solid": { "color": "#FBF7EF" } }, "transparency": 0 }] } } }
+}

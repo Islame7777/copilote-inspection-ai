@@ -1,0 +1,13 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "Calendrier des inspections réellement présentes dans le modèle Power BI.",
+  "data": {"name": "dataset"},
+  "mark": {"type": "rect", "cornerRadius": 3},
+  "encoding": {
+    "x": {"field": "created_at", "timeUnit": "day", "type": "ordinal", "sort": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"], "title": null},
+    "y": {"field": "created_at", "timeUnit": "week", "type": "ordinal", "title": "Semaine"},
+    "color": {"aggregate": "count", "field": "inspection_id", "type": "quantitative", "scale": {"range": ["#E9D8B4", "#3A1F3D"]}, "title": "Inspections"},
+    "tooltip": [{"field": "created_at", "type": "temporal"}, {"aggregate": "count", "field": "inspection_id", "type": "quantitative", "title": "Inspections"}]
+  },
+  "config": {"view": {"stroke": null}, "axis": {"labelColor": "#3A1F3D", "grid": false}}
+}

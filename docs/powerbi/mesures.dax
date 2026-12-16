@@ -1,0 +1,19 @@
+Total inspections = DISTINCTCOUNT(bi_fact_inspections[inspection_id])
+
+Inspections réelles déclarées =
+CALCULATE([Total inspections], bi_fact_inspections[provenance] = "reelle")
+
+Inspections validées =
+CALCULATE([Total inspections], bi_fact_inspections[status] = "validated")
+
+Contradictions =
+CALCULATE([Total inspections], bi_fact_inspections[conflict_flag] = TRUE())
+
+Boîtes YOLO = COUNTROWS(bi_fact_detections)
+
+Score brut moyen = AVERAGE(bi_fact_detections[raw_score])
+
+Durée moyenne (ms) = AVERAGE(bi_fact_processing_events[duration_ms])
+
+-- Filtrer les faits/mesures par provenance avant toute interprétation.
+-- Un score brut et le taux d'inspections détectées ne mesurent pas la précision.

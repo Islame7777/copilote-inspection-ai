@@ -1,0 +1,11 @@
+{
+  "duration_seconds": 121,
+  "capture_fps": "19.8",
+  "inference_fps_last": 1.07,
+  "inference_frames": 130,
+  "latency_mean_ms": 446.05100000000016,
+  "latency_p95_ms": 718.15,
+  "frames_dropped": 38,
+  "max_playwright_action_ms": 193.96809999999823,
+  "max_browser_event_loop_delay_ms": 465.80000001192093
+}

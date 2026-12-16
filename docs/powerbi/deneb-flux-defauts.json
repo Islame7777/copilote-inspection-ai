@@ -1,0 +1,14 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "Flux des événements de détection présents dans bi_fact_detections.",
+  "data": {"name": "dataset"},
+  "mark": {"type": "circle", "opacity": 0.78, "stroke": "#FBF7EF", "strokeWidth": 1},
+  "encoding": {
+    "x": {"field": "created_at", "type": "temporal", "title": "Date"},
+    "y": {"field": "defect_class", "type": "nominal", "title": "Classe"},
+    "size": {"field": "raw_score", "type": "quantitative", "scale": {"range": [35, 260]}, "title": "Score brut"},
+    "color": {"field": "provenance", "type": "nominal", "scale": {"domain": ["reelle", "demo", "test", "non_verifiee"], "range": ["#7C9A8A", "#C9A96E", "#8B748D", "#D8B7A6"]}},
+    "tooltip": [{"field": "created_at", "type": "temporal"}, {"field": "equipment_name", "type": "nominal"}, {"field": "defect_class", "type": "nominal"}, {"field": "raw_score", "type": "quantitative"}, {"field": "provenance", "type": "nominal"}]
+  },
+  "config": {"axis": {"labelColor": "#3A1F3D", "gridColor": "#E9D8B4"}}
+}

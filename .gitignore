@@ -2,3 +2,48 @@ data/
 *.db
 __pycache__/
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.sqlite3
+*.dump
+*.backup
+*.log
+*.bak
+*.wav
+*.m4a
+*.mp3
+*.webm
+*.opus
+*.pt
+*.pth
+*.onnx
+*.engine
+node_modules/
+test-results/
+playwright-report/
+
+# Tests et couverture
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Environnements Python
+.venv/
+venv/
+
+# Caches d'outils
+.mypy_cache/
+.ruff_cache/
+
+# Sauvegardes et dossiers locaux
+*.bak
+.vscode/
+Copilote_doublon/
+docs/INVENTAIRE_DATA.txt
+
+# Modeles PatchCore (lourds, a versionner plus tard avec DVC)
+patchcore/models/
