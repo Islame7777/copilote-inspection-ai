@@ -1,0 +1,9 @@
+{
+  "devDependencies": {
+    "@playwright/test": "^1.66.0"
+  },
+  "scripts": {
+    "test:e2e": "playwright test",
+    "test:e2e:voice": "playwright test --config=playwright.voice.config.cjs"
+  }
+}

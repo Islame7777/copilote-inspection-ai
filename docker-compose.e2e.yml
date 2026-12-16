@@ -1,0 +1,18 @@
+services:
+  backend:
+    image: copilote-backend
+    ports:
+      - "127.0.0.1:8001:8000"
+    volumes:
+      - ./backend/app:/code/app
+      - ./data:/data
+      - ./patchcore/models:/models:ro
+    environment:
+      DATABASE_URL: sqlite:////tmp/vistara-e2e.db
+      MODEL_PATH: /data/best.onnx
+      PATCHCORE_BACKBONE: /models/resnet18_backbone.pt
+      PATCHCORE_CORESET: /models/metal_nut_coreset_10000_random_seed42.pt
+      PATCHCORE_OUTPUT: /data/anomaly_maps
+      WHISPER_DIR: /data/models/whisper
+      EMBEDDING_DIR: /data/models/embeddings
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
