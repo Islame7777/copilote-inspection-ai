@@ -2,7 +2,7 @@
 
 ## État vérifié le 16 décembre 2026
 
-Les modifications locales préexistantes ont été conservées. Aucun commit/push, reconstruction d’image, téléchargement de poids, reset de base ou opération sur les volumes de données n’a été effectué. Les scénarios Playwright qui écrivent des inspections ont tourné sur une instance séparée et une base SQLite temporaire. La base PostgreSQL normale est restée à 32 inspections et à la révision Alembic `20261215_0005`.
+Les modifications locales preexistantes ont ete conservees. Aucune reconstruction d image, aucun telechargement de poids, reset de base ou operation sur les volumes de donnees n a ete effectue. Les commits du lot de finalisation sont dans l historique Git. Les scenarios Playwright qui ecrivent des inspections ont tourne sur une instance separee et une base SQLite temporaire. La base PostgreSQL normale est restee a 32 inspections et a la revision Alembic `20261215_0005`.
 
 | Fonctionnalité | État initial constaté | Travail effectué | Preuve de fonctionnement | Résultat des tests | Limites restantes |
 |---|---|---|---|---|---|
@@ -67,7 +67,7 @@ Le fichier `docker-compose.e2e.yml` n’a pas de volume de base persistant et ne
 6. Assembler et vérifier le PBIX dans Power BI Desktop; exécuter la CI sur GitHub; auditer les secrets et tailles de fichiers avant toute publication.
 7. Finir l’audit accessibilité/clavier/contrastes et les contrôles qualité visuelle qui ne sont pas couverts par les deux scénarios E2E.
 
-Les vues `docs/RAPPORT_PROJET.md`, `docs/GUIDE_SOUTENANCE.md`, `docs/OBSERVABILITE.md`, `docs/MLOPS.md`, `docs/POWER_BI.md` et `README.md` détaillent les choix et les limites. Aucun service payant n’est nécessaire au parcours testé. Aucun commit ni push n’a été fait.
+Les commits logiques du lot A ont ete crees; leur etat de publication se verifie dans l historique Git. Aucun service payant n est necessaire au parcours teste.
 
 ## Lot A — mesures et état des outils (16 décembre 2026)
 
