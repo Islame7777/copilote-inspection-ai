@@ -1,3 +1,4 @@
+
 services:
   db:
     image: postgres:16
@@ -5,18 +6,37 @@ services:
       POSTGRES_USER: copilote
       POSTGRES_PASSWORD: copilote
       POSTGRES_DB: copilote
-    ports: ["5432:5432"]
-    volumes: [pgdata:/var/lib/postgresql/data]
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
   redis:
     image: redis:7
-    ports: ["6379:6379"]
+
   backend:
     build: ./backend
     env_file: .env
-    ports: ["8000:8000"]
-    depends_on: [db, redis]
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      - db
+      - redis
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./backend/app:/code/app
+      - ./backend/migrations:/code/migrations:ro
+      - ./backend/alembic.ini:/code/alembic.ini:ro
+      - ./backend/tests:/code/tests
       - ./data:/data
+      - ./patchcore/models:/models:ro
+    environment:
+      PATCHCORE_BACKBONE: /models/resnet18_backbone.pt
+      PATCHCORE_CORESET: /models/metal_nut_coreset_10000_random_seed42.pt
+      PATCHCORE_OUTPUT: /data/anomaly_maps
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+    command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"]
+
 volumes:
   pgdata:
