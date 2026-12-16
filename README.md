@@ -2,7 +2,7 @@
 
 <p align="center"><img src="docs/vistara-banner.svg" alt="Vistara Industria — inspection industrielle assistée" width="900"></p>
 
-[![Tests locaux](https://img.shields.io/badge/tests-111%20pass%C3%A9s-7C9A8A)](#tests)
+[![Tests locaux](https://img.shields.io/badge/tests-114%20pass%C3%A9s-7C9A8A)](#tests)
 [![Exécution](https://img.shields.io/badge/ex%C3%A9cution-locale-3A1F3D)](#lancement)
 [![État](https://img.shields.io/badge/statut-prototype-E9D8B4)](docs/JOURNAL_FINAL.md)
 
@@ -131,7 +131,7 @@ docker compose exec backend python -m pytest -q
 
 Les tests unitaires et API utilisent des mocks pour les modèles IA et le modèle d'embeddings. Ils vérifient extraction simulée, stockage, citations, erreurs, décisions et statuts. La transcription Whisper réelle et l'import/recherche avec embeddings réels ont également été exercés séparément; pour cette dernière, l'unique fixture était étiquetée fictive, gardée en SQLite mémoire et n'a pas été conservée. Aucun manuel industriel réel n'est disponible pour valider la pertinence métier.
 
-Dernière exécution de finalisation : **111 tests réussis, 0 échec**. Les deux scénarios Playwright passent aussi, dont un flux de caméra virtuelle pendant 120 secondes. Voir [le journal final](docs/JOURNAL_FINAL.md) pour les métriques, les limites et les vérifications restant à faire.
+Derniere execution backend : **114 tests reussis, 0 echec**. Correction Playwright reussie; camera virtuelle instable (un lancement isole passe, deux relances depassent le seuil); question vocale ignoree faute de WAV cible valide. Voir le journal final pour les mesures et limites.
 
 Les scénarios Playwright utilisent une instance séparée sur le port 8001 et une base SQLite temporaire afin de ne pas écrire dans PostgreSQL. Commandes :
 
@@ -166,11 +166,11 @@ docker compose -p vistarae2e -f docker-compose.e2e.yml down
 
 | Mesure réelle disponible | Résultat | Limite |
 |---|---:|---|
-| Tests API/unitaires | 111/111 | Aucun échec; ne remplace pas un test webcam matériel |
-| Caméra virtuelle Playwright | 121 s; 153 frames; moyenne 170,98 ms; P95 313,99 ms | 20 FPS de capture; 1,25 frame/s d’inférence; boucle UI retardée au plus de 26,60 ms |
+| Tests API/unitaires | 114/114 | Aucun echec dans la derniere execution |
+| Camera virtuelle Playwright | 121 s; 130 frames; moyenne 446,05 ms; P95 718,15 ms | Mesure variable; deux relances ont depasse le seuil, un lancement isole a passe |
 | YOLO sur un exemple MVTec | 3 boîtes | Exemple, aucune précision inférée |
 | PatchCore sur un exemple MVTec | Score brut 4,1387 sous le seuil configuré | Exemple, pas une mesure de performance |
-| Webcam physique, WER, mAP, ONNX INT8 | Non mesurés | Voir les actions restantes dans `docs/JOURNAL_FINAL.md` |
+| Webcam physique, mAP, ONNX INT8 | Non mesures | WER Common Voice : 18,01 % sans lexique et 18,30 % avec lexique sur 30 extraits; voir `docs/JOURNAL_FINAL.md` |
 
 - Rapport complet : [`docs/RAPPORT_PROJET.md`](docs/RAPPORT_PROJET.md)
 - Guide de soutenance : [`docs/GUIDE_SOUTENANCE.md`](docs/GUIDE_SOUTENANCE.md)
