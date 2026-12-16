@@ -92,7 +92,7 @@ Une évaluation locale a transcrit 30 extraits Common Voice Spontaneous Speech F
 
 Les synonymes français ajoutés sont testés par les tests unitaires. Le scénario Playwright du micro virtuel est préparé mais non exécuté faute d'un WAV valide prononçant la question cible; aucune transcription ou réponse multimodale de ce parcours n'est revendiquée comme validée. Voir [`JOURNAL_FINAL.md`](JOURNAL_FINAL.md) pour les états outil par outil et les tests.
 
-La dernière suite backend a réussi 114 tests. Playwright a validé le parcours de correction sur une base isolée. La caméra virtuelle a réussi un lancement isolé, mais deux relances récentes ont dépassé le seuil d'événement-loop configuré; les latences observées sont variables selon l'exécution et le poste. Le test voix apparaît comme ignoré sans WAV cible valide.
+La suite backend a réussi 116 tests après intégration du lot B. Playwright a validé le parcours de correction sur une base isolée. La caméra virtuelle a réussi un lancement isolé, mais deux relances récentes ont dépassé le seuil d'événement-loop configuré; les latences observées sont variables selon l'exécution et le poste. Le test voix apparaît comme ignoré sans WAV cible valide.
 
 ## Glossaire
 
@@ -102,3 +102,11 @@ La dernière suite backend a réussi 114 tests. Playwright a validé le parcours
 - **RAG** : récupération de passages documentaires avant formulation d’une réponse.
 - **Provenance** : étiquette déclarée de l’origine d’une inspection.
 - **P95** : valeur sous laquelle se situent 95 % des latences mesurées dans l’échantillon concerné.
+
+## Mise à jour lot B — interface et données de démonstration
+
+L’interface comprend un tableau de bord/analytics ECharts, filtrage croisé, drill-down et heatmap temporelle. GSAP fournit l’animation des compteurs; `prefers-reduced-motion` est respecté. La page `/login` est une entrée décorative et ne constitue pas une authentification. Les captures Playwright des pages principales et des logos figurent dans `docs/screenshots/`.
+
+Le 16 décembre 2026, 42 images du split validation NEU-DET ont été envoyées à l’API réelle d’inspection (7 par classe). YOLO11 a retourné 92 détections; latence vision moyenne 274,09 ms et médiane 226,59 ms. Les inspections portent la provenance `demo` et le badge de source NEU-DET; elles sont exclues des KPI par défaut. Aucun score de précision n’est déduit de ces sorties. PatchCore n’a pas été exécuté : les artefacts locaux ciblent MVTec `metal_nut` et la compatibilité NEU-DET n’est pas établie. Les métriques reproductibles sont dans `docs/screenshots/neu-det-metrics.json`.
+
+La suite backend complète passe maintenant **116/116 tests**. Le test de question vocale par micro virtuel reste ignoré faute de WAV cible. La caméra virtuelle demeure instable entre relances. Les autres actions manuelles (webcam/micro physiques, assemblage Power BI, exécution GitHub Actions) restent ouvertes.

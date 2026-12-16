@@ -2,9 +2,12 @@
 
 <p align="center"><img src="docs/vistara-banner.svg" alt="Vistara Industria — inspection industrielle assistée" width="900"></p>
 
-[![Tests locaux](https://img.shields.io/badge/tests-114%20pass%C3%A9s-7C9A8A)](#tests)
+[![Tests locaux](https://img.shields.io/badge/tests-116%20pass%C3%A9s-7C9A8A)](#tests)
 [![Exécution](https://img.shields.io/badge/ex%C3%A9cution-locale-3A1F3D)](#lancement)
 [![État](https://img.shields.io/badge/statut-prototype-E9D8B4)](docs/JOURNAL_FINAL.md)
+
+**Auteur : Islame OUHEMMOU** · EMSI, Big Data et IA · Groupe G3<br>
+Cours « Développement et déploiement d’applications intelligentes » · M. El Bakkali
 
 > Prototype local d’assistance à l’inspection. Il ne remplace pas une validation humaine ni les procédures de sécurité.
 
@@ -13,6 +16,14 @@
 ## Présentation
 
 Application locale d’assistance à l’inspection. Elle relie détection visuelle YOLO11/ONNX ou PatchCore, transcription française faster-whisper, fusion explicable, décision prudente, recherche documentaire locale et revue humaine.
+
+### Aperçu de l’interface
+
+| Tableau de bord | Connexion de démonstration | Analytics |
+|---|---|---|
+| ![Tableau de bord](docs/screenshots/dashboard-final.png) | ![Écran d’accueil](docs/screenshots/login-local.png) | ![Analytics](docs/screenshots/analytics-final.png) |
+
+Autres captures Playwright de l’instance locale : [inspection](docs/screenshots/inspection-final.png) · [historique](docs/screenshots/history-final.png) · [équipements](docs/screenshots/equipment-final.png) · [assistant](docs/screenshots/assistant-final.png) · [modèles](docs/screenshots/models-final.png) · [documents](docs/screenshots/documents-final.png). L’écran `/login` est décoratif et ne met pas en œuvre d’authentification.
 
 > Le projet est un prototype de recherche. Il n'est pas certifié pour prendre des décisions de sécurité ou remplacer les procédures et l'expertise du technicien.
 
@@ -81,7 +92,7 @@ Comparaison des options : pgvector imposerait une extension PostgreSQL suppléme
 docker compose up --build
 ```
 
-Puis ouvrir `http://localhost:8000/` pour l'interface ou `http://localhost:8000/docs` pour OpenAPI.
+Dans PowerShell, ouvrir un terminal à la racine du projet et lancer `docker compose up --build`. Attendre que les services soient `Up`, puis ouvrir `http://localhost:8000/` pour l’interface ou `http://localhost:8000/docs` pour OpenAPI. `Ctrl+C` arrête le premier plan; `docker compose down` arrête les services sans supprimer les volumes.
 
 Le backend attend les poids déjà présents dans le dépôt monté : `data/best.onnx` (YOLO11) et les artefacts PatchCore configurés dans `docker-compose.yml`. Whisper et le modèle d'embeddings résident sous `data/models/`. La construction Docker installe les dépendances, elle ne télécharge aucun poids IA.
 
@@ -131,7 +142,7 @@ docker compose exec backend python -m pytest -q
 
 Les tests unitaires et API utilisent des mocks pour les modèles IA et le modèle d'embeddings. Ils vérifient extraction simulée, stockage, citations, erreurs, décisions et statuts. La transcription Whisper réelle et l'import/recherche avec embeddings réels ont également été exercés séparément; pour cette dernière, l'unique fixture était étiquetée fictive, gardée en SQLite mémoire et n'a pas été conservée. Aucun manuel industriel réel n'est disponible pour valider la pertinence métier.
 
-Derniere execution backend : **114 tests reussis, 0 echec**. Correction Playwright reussie; camera virtuelle instable (un lancement isole passe, deux relances depassent le seuil); question vocale ignoree faute de WAV cible valide. Voir le journal final pour les mesures et limites.
+Dernière exécution backend : **116 tests réussis, 0 échec**. Le parcours Playwright de correction passe; la caméra virtuelle est instable (un lancement isolé passe, deux relances dépassent le seuil); la question vocale est ignorée faute de WAV cible valide. Voir le journal final pour les mesures et limites.
 
 Les scénarios Playwright utilisent une instance séparée sur le port 8001 et une base SQLite temporaire afin de ne pas écrire dans PostgreSQL. Commandes :
 
@@ -158,7 +169,7 @@ docker compose -p vistarae2e -f docker-compose.e2e.yml down
 - La recherche cosinus parcourt les passages; un corpus volumineux appelle pgvector/ANN.
 - La proposition RAG est extractive et ne constitue pas un diagnostic.
 - Les contrôles de gravité, certification industrielle, authentification et autorisations multi-utilisateur ne sont pas implémentés.
-- Le WER réel reste à évaluer quand les 12 audios référencés seront disponibles.
+- Le WER mesuré sur 30 extraits Common Voice généralistes ne remplace pas une évaluation des commandes industrielles; les audios cibles attendus ne sont pas disponibles.
 - `/metrics` publie les compteurs HTTP Prometheus en mémoire; les fichiers de collecte sont dans `ops/`. Prometheus/Grafana ne sont pas démarrés par Compose.
 - Les outils Prefect, Pandera, Evidently, DVC et MLflow sont décrits dans `docs/MLOPS.md` et listés comme dépendances facultatives; ils ne sont pas installés dans le conteneur runtime.
 
@@ -166,18 +177,23 @@ docker compose -p vistarae2e -f docker-compose.e2e.yml down
 
 | Mesure réelle disponible | Résultat | Limite |
 |---|---:|---|
-| Tests API/unitaires | 114/114 | Aucun echec dans la derniere execution |
+| Tests API/unitaires | 116/116 | Suite backend complète réussie après le lot B |
+| Voix, WER Common Voice FR | 18,01 % sans lexique; 18,30 % avec | 30 extraits, 672 mots; le lexique n’améliore pas le WER |
+| Règles / Ollama sur phrases générales | 30/30 inconnues; 27/30 inconnues (90 %) | Rejet négatif uniquement, pas de rappel positif |
+| NEU-DET validation, YOLO11 | 42 images, 7 par classe; 274,09 ms moyenne, 226,59 ms médiane | Inspections réellement persistées avec provenance `demo`; PatchCore non lancé car ses artefacts locaux ciblent `metal_nut` |
 | Camera virtuelle Playwright | 121 s; 130 frames; moyenne 446,05 ms; P95 718,15 ms | Mesure variable; deux relances ont depasse le seuil, un lancement isole a passe |
 | YOLO sur un exemple MVTec | 3 boîtes | Exemple, aucune précision inférée |
 | PatchCore sur un exemple MVTec | Score brut 4,1387 sous le seuil configuré | Exemple, pas une mesure de performance |
-| Webcam physique, mAP, ONNX INT8 | Non mesures | WER Common Voice : 18,01 % sans lexique et 18,30 % avec lexique sur 30 extraits; voir `docs/JOURNAL_FINAL.md` |
+| Micro physique, mAP, FPS webcam, ONNX INT8 | Non mesurés | Données/protocole/exécution absents; test WAV virtuel ignoré |
 
 - Rapport complet : [`docs/RAPPORT_PROJET.md`](docs/RAPPORT_PROJET.md)
 - Guide de soutenance : [`docs/GUIDE_SOUTENANCE.md`](docs/GUIDE_SOUTENANCE.md)
 - Kit Power BI : [`docs/powerbi/`](docs/powerbi/) et [`docs/POWER_BI.md`](docs/POWER_BI.md)
 - Journal de finalisation : [`docs/JOURNAL_FINAL.md`](docs/JOURNAL_FINAL.md)
-- Captures et métriques Playwright : [`docs/screenshots/`](docs/screenshots/), dont le flux caméra virtuel de 120 secondes.
+- Captures de l’interface et métriques Playwright : [`docs/screenshots/`](docs/screenshots/), dont les vues de page, les logos et le flux caméra virtuel.
 - Résultats mesurés du lot vocal Common Voice et état honnête des outils MLOps : [`docs/JOURNAL_FINAL.md`](docs/JOURNAL_FINAL.md).
+- Résultats YOLO11 sur 42 images NEU-DET et provenance des inspections : [métriques](docs/screenshots/neu-det-metrics.json) et détails dans le journal final.
+- Licences des bibliothèques frontend vendored et état de l’audit npm : [`docs/THIRD_PARTY_NOTICES.md`](docs/THIRD_PARTY_NOTICES.md).
 
 ## Auteur
 

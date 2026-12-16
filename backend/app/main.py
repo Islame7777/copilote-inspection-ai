@@ -264,6 +264,12 @@ def accueil():
     return FileResponse(STATIC_DIR / "index.html")
 
 
+@app.get("/login", include_in_schema=False)
+def local_login_screen():
+    """Preview the local access design; it intentionally does not authenticate users."""
+    return FileResponse(STATIC_DIR / "login.html")
+
+
 def _save(f: UploadFile, max_bytes: int = MAX_IMAGE_BYTES,
           extensions: set[str] | None = None) -> str:
     filename = Path((f.filename or "image").replace("\\", "/")).name
@@ -295,6 +301,8 @@ def create_inspection(
     equipment_name: str | None = Form(None),
     provenance: str = Form("non_verifiee"),
     image_source: str = Form("operateur"),
+    dataset_label: str | None = Form(None),
+    dataset_split: str | None = Form(None),
     db: Session = Depends(get_db),
 ):
     if provenance not in {"reelle", "demo", "test", "non_verifiee"}:
@@ -304,6 +312,12 @@ def create_inspection(
     if image_source == "dataset_demo" and provenance == "reelle":
         raise HTTPException(status_code=422,
                             detail="Une image de dataset ne peut pas etre declaree comme inspection reelle.")
+    if dataset_label is not None and (dataset_label != "NEU-DET" or dataset_split != "validation"
+                                      or image_source != "dataset_demo" or provenance != "demo"):
+        raise HTTPException(status_code=422,
+                            detail="La source NEU-DET exige une image de demo et la split validation.")
+    if dataset_label is None and dataset_split is not None:
+        raise HTTPException(status_code=422, detail="La split exige un dataset declare.")
     image_path = None
     audio_path = None
     correlation_id = _current_correlation_id()
@@ -334,6 +348,15 @@ def create_inspection(
                 "detector": "YOLO11",
                 "confidence_threshold": 0.25,
                 "results": yolo_result,
+            }
+        if dataset_label == "NEU-DET":
+            detections["dataset_source"] = {
+                "dataset": "NEU-DET",
+                "split": "validation",
+                "label": "Dataset public NEU-DET (exécution réelle du pipeline)",
+                "execution": "real_model_inference",
+                "detector": detections.get("detector"),
+                "sample_id": Path(image.filename or "").stem,
             }
 
         processing_time_ms = round(
@@ -420,7 +443,9 @@ def create_inspection(
         db.add(models.InspectionContext(
             inspection_id=insp.id,
             equipment_name=equipment_name.strip()[:200] if equipment_name else None,
-            details={"piece_type": piece_type.value, "image_source": image_source},
+            details={"piece_type": piece_type.value, "image_source": image_source,
+                     **({"dataset_label": dataset_label, "dataset_split": dataset_split}
+                        if dataset_label else {})},
         ))
 
         rag_query = decision.construire_requete(detections, transcript, fusion_result)
@@ -462,6 +487,7 @@ def create_inspection(
                 "threshold": detections.get("threshold"),
             },
             "image_source": image_source,
+            "dataset_source": detections.get("dataset_source"),
             "observation_vocale": {"texte": transcript, "details": voice_info},
             "fusion": fusion_result,
             "incertitudes": decision_result["incertitudes"],
@@ -499,6 +525,7 @@ def create_inspection(
             "provenance": insp.provenance,
             "piece_type": piece_type.value,
             "image_source": image_source,
+            "dataset_source": detections.get("dataset_source"),
             "detections": detections,
             "transcript": transcript,
             "voice": voice_info,
@@ -796,6 +823,7 @@ def search_inspections(limit: int = Query(100, ge=1, le=500),
         output.append({"id": i.id, "created_at": i.created_at.isoformat(),
                        "status": i.status, "equipment": context.equipment_name if context else None,
                        "provenance": i.provenance,
+                       "dataset_source": d.get("dataset_source"),
                        "archived_at": i.archived_at.isoformat() if i.archived_at else None,
                        "detector": d.get("detector"), "defects": classes,
                        "conflict": i.conflict_flag,
@@ -809,21 +837,8 @@ def search_inspections(limit: int = Query(100, ge=1, le=500),
 def analytics_overview(since: datetime | None = None, until: datetime | None = None,
                        equipment: str | None = None, status_filter: str | None = Query(None, alias="status"),
                        provenance: str = Query("reelle", pattern="^(reelle|demo|test|non_verifiee|toutes)$"),
+                       include_neu_det: bool = False, defect: str | None = None,
                        db: Session = Depends(get_db)):
-    summary_query = (db.query(models.Inspection.provenance, func.count(models.Inspection.id))
-                     .filter(models.Inspection.archived_at.is_(None)))
-    if since:
-        summary_query = summary_query.filter(models.Inspection.created_at >= since)
-    if until:
-        summary_query = summary_query.filter(models.Inspection.created_at <= until)
-    if status_filter:
-        summary_query = summary_query.filter(models.Inspection.status == status_filter)
-    if equipment:
-        summary_query = summary_query.join(models.InspectionContext).filter(
-            models.InspectionContext.equipment_name.ilike(f"%{equipment[:200]}%"))
-    provenance_counts = {key: value for key, value in summary_query.group_by(
-        models.Inspection.provenance).all()}
-
     query = db.query(models.Inspection).filter(models.Inspection.archived_at.is_(None))
     if provenance != "toutes":
         query = query.filter(models.Inspection.provenance == provenance)
@@ -837,6 +852,23 @@ def analytics_overview(since: datetime | None = None, until: datetime | None = N
         query = query.join(models.InspectionContext).filter(
             models.InspectionContext.equipment_name.ilike(f"%{equipment[:200]}%"))
     inspections = query.order_by(models.Inspection.created_at).all()
+    excluded_neu_det = sum(
+        1 for insp in inspections
+        if ((insp.detections or {}).get("dataset_source") or {}).get("dataset") == "NEU-DET"
+    )
+    if not include_neu_det:
+        inspections = [insp for insp in inspections
+                       if ((insp.detections or {}).get("dataset_source") or {}).get("dataset") != "NEU-DET"]
+    if defect:
+        inspections = [insp for insp in inspections
+                       if defect in {
+                           item.get("classe") for item in
+                           ((insp.detections or {}).get("results") or {}).get("defauts", [])
+                           if isinstance(item, dict)
+                       }]
+    provenance_counts = {}
+    for insp in inspections:
+        provenance_counts[insp.provenance] = provenance_counts.get(insp.provenance, 0) + 1
     by_status, by_defect, by_equipment, by_day = {}, {}, {}, {}
     total_defects = contradictions = pending = validated = intervention = detected_count = 0
     durations, model_latencies = [], []
@@ -856,6 +888,8 @@ def analytics_overview(since: datetime | None = None, until: datetime | None = N
                  if isinstance(d, dict) and d.get("classe")]
         if data.get("is_anomaly"):
             found.append("anomaly_patchcore")
+        if defect:
+            found = [kind for kind in found if kind == defect]
         total_defects += len(found)
         detected_count += int(bool(found))
         for kind in found:
@@ -876,11 +910,15 @@ def analytics_overview(since: datetime | None = None, until: datetime | None = N
     return {"generated_at": datetime.utcnow().isoformat() + "Z", "filters": {
                 "since": since.isoformat() if since else None,
                 "until": until.isoformat() if until else None,
-                "equipment": equipment, "status": status_filter, "provenance": provenance},
+                "equipment": equipment, "status": status_filter, "provenance": provenance,
+                "include_neu_det": include_neu_det, "defect": defect},
             "total_inspections": count, "total_defects": total_defects,
             "provenance_counts": provenance_counts,
             "all_provenance_inspections": sum(provenance_counts.values()),
             "non_verified_excluded": provenance == "reelle",
+            "include_neu_det": include_neu_det,
+            "excluded_neu_det_count": excluded_neu_det if not include_neu_det else 0,
+            "active_defect_filter": defect,
             "detection_rate": round(detected_count / count, 4) if count else None,
             "validation_rate": round(validated / count, 4) if count else None,
             "report_validation_rate": round(sum(r.status == "validated" for r in reviews) / review_count, 4) if review_count else None,

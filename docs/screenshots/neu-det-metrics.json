@@ -1,0 +1,21 @@
+{
+  "date": "2026-12-16",
+  "dataset": "NEU-DET",
+  "split": "validation",
+  "images_created": 42,
+  "images_per_class": 7,
+  "inspections_already_present": 0,
+  "pipeline": "YOLO11 live inspection API",
+  "patchcore": "not run; local coreset targets MVTec metal_nut",
+  "provenance": "demo / dataset_demo",
+  "vision_latency_ms_mean": 274.09,
+  "vision_latency_ms_median": 226.59,
+  "new_detections_by_model_class": {
+    "crazing": 8,
+    "inclusion": 29,
+    "patches": 20,
+    "pitted_surface": 9,
+    "rolled-in_scale": 12,
+    "scratches": 14
+  }
+}

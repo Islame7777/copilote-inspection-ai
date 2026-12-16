@@ -13,7 +13,7 @@ const NAV_GROUPS=[
   {label:'Intelligence',pages:['assistant','models','documents']},
   {label:'Pilotage',pages:['analytics']}
 ];
-const state={page:'overview',inspectionMode:'live',inspections:[],overview:null,services:null,alerts:[],allAlerts:[],documents:[],reports:[],gallery:[],selectedInspections:new Set(),selectedImageSource:'operateur',commandResult:null,pageNumber:1,sort:{key:'created_at',dir:-1},historyFilters:{},wizardStep:0,toastTimer:null,recorder:null,cameraStream:null,ws:null,liveTimer:null,lastFrame:null,captureCanvas:null,framePending:false,framesDropped:0,paused:false,annotationMode:false,annotationStart:null,correctionBoxes:[],removedDetections:new Set(),selectedDetection:null,currentInspection:null,currentReportId:null};
+const state={page:'overview',inspectionMode:'live',inspections:[],overview:null,services:null,alerts:[],allAlerts:[],documents:[],reports:[],gallery:[],selectedInspections:new Set(),selectedImageSource:'operateur',commandResult:null,pageNumber:1,sort:{key:'created_at',dir:-1},historyFilters:{},wizardStep:0,toastTimer:null,recorder:null,cameraStream:null,ws:null,liveTimer:null,lastFrame:null,captureCanvas:null,framePending:false,framesDropped:0,paused:false,annotationMode:false,annotationStart:null,correctionBoxes:[],removedDetections:new Set(),selectedDetection:null,currentInspection:null,currentReportId:null,includeNeuDemo:false,analyticsFilters:{since:null,until:null,equipment:null,defect:null},analyticsCharts:[]};
 const $=(selector,root=document)=>root.querySelector(selector);
 const $$=(selector,root=document)=>[...root.querySelectorAll(selector)];
 const icon=(name)=>'<svg aria-hidden="true"><use href="#ic-'+name+'"/></svg>';
@@ -32,6 +32,11 @@ function notify(message,error=false){
   clearTimeout(state.toastTimer);state.toastTimer=setTimeout(()=>node.classList.remove('show'),3600)
 }
 function badge(label,kind='neutral'){return'<span class="badge '+kind+'">'+esc(label)+'</span>'}
+function provenanceBadge(item){
+  const source=item?.dataset_source;
+  if(source?.dataset==='NEU-DET')return'<span class="badge warn" title="'+esc(source.label||'Dataset public NEU-DET (exécution réelle du pipeline)')+'">NEU-DET · validation</span>';
+  return badge(item?.provenance||'non_verifiee',item?.provenance==='reelle'?'ok':'warn')
+}
 function badgeForStatus(value){
   const v=String(value||'').toLowerCase();
   if(['operationnel','disponible','validated','acknowledged','reelle'].includes(v))return badge(value,'ok');
@@ -46,7 +51,18 @@ function button(label,action,kind='secondary',ico=''){
   return'<button type="button" class="btn '+kind+'" data-action="'+action+'">'+(ico?icon(ico):'')+esc(label)+'</button>'
 }
 function metric(label,value,foot,ico,target='',tone=''){
-  return'<div class="metric '+(target?'clickable':'')+'" '+(target?'data-page="'+target+'" role="link" tabindex="0"':'')+'><div class="metric-top"><span class="metric-icon '+tone+'">'+icon(ico)+'</span><span class="metric-foot">'+esc(foot||'Donnees API')+'</span></div><span class="metric-label">'+esc(label)+'</span><strong class="metric-value">'+esc(value)+'</strong><span class="metric-accent"></span></div>'
+  return'<div class="metric '+(target?'clickable':'')+'" '+(target?'data-page="'+target+'" role="link" tabindex="0"':'')+'><div class="metric-top"><span class="metric-icon '+tone+'">'+icon(ico)+'</span><span class="metric-foot">'+esc(foot||'Donnees API')+'</span></div><span class="metric-label">'+esc(label)+'</span><strong class="metric-value" data-counter-value="'+esc(value)+'">'+esc(value)+'</strong><span class="metric-accent"></span></div>'
+}
+function animateCounters(){
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  $$('.metric-value[data-counter-value]').forEach(node=>{
+    const finalText=node.dataset.counterValue,parsed=Number(finalText.replace(/\s/g,'').replace(',', '.').replace(/[^0-9.-]/g,''));
+    if(!Number.isFinite(parsed)||!/^[-+]?\d[\d\s]*(?:[.,]\d+)?%?$/.test(finalText))return;
+    if(window.gsap){const counter={value:0};window.gsap.to(counter,{value:parsed,duration:.68,ease:'power2.out',onUpdate:()=>{node.textContent=new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1}).format(counter.value)},onComplete:()=>{node.textContent=finalText}});return}
+    const start=performance.now(),duration=650;
+    const frame=now=>{const t=Math.min(1,(now-start)/duration),current=parsed*(1-Math.pow(1-t,3));node.textContent=t===1?finalText:new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1}).format(current);if(t<1)requestAnimationFrame(frame)};
+    requestAnimationFrame(frame)
+  })
 }
 function emptyState(title,description,action='',label=''){
   return'<div class="empty"><span class="empty-icon">'+icon('doc')+'</span><h3>'+esc(title)+'</h3><p>'+esc(description)+'</p>'+(action?'<button class="btn secondary" data-page="'+action+'">'+esc(label||'Ouvrir')+icon('arrow')+'</button>':'')+'</div>'
@@ -55,7 +71,7 @@ function loadingState(){return'<div class="grid two"><section class="panel"><div
 async function loadBase(refresh=false){
   if(!refresh&&state.services)return;
   const results=await Promise.allSettled([
-    api('/inspections?limit=500'),api('/system/status'),api('/analytics/overview?provenance=toutes'),
+    api('/inspections?limit=500'),api('/system/status'),api('/analytics/overview?provenance=toutes&include_neu_det='+state.includeNeuDemo),
     api('/alerts?status=open&limit=100'),api('/documents'),api('/reports?limit=30')
   ]);
   state.inspections=results[0].status==='fulfilled'?results[0].value.inspections||[]:[];
@@ -77,6 +93,7 @@ function chartBars(entries,color=''){
   const max=Math.max(...list.map(([,v])=>Number(v)));
   return'<div class="chart">'+list.map(([label,value])=>'<div class="chart-col"><span class="chart-value">'+esc(num(value))+'</span><div class="chart-bar '+color+'" style="height:'+Math.max(4,Number(value)/max*140)+'px" title="'+esc(label+': '+value)+'"></div><span class="chart-label" title="'+esc(label)+'">'+esc(label)+'</span></div>').join('')+'</div>'
 }
+function chartHost(id,height=230){return'<div class="echart-chart" id="'+esc(id)+'" style="height:'+height+'px" role="img" aria-label="Graphique interactif; selectionnez une valeur pour filtrer les autres graphiques."></div>'}
 function serviceRows(components){
   const entries=Object.entries(components||{});
   if(!entries.length)return emptyState('Etat des services indisponible','Le controle API ne retourne pas de composants.');
@@ -95,7 +112,7 @@ function renderAlertList(alerts){
 function recentInspectionTable(rows){
   const recent=rows.slice(0,6);
   return'<div class="table-wrap"><table><thead><tr><th>Inspection</th><th>Date</th><th>Equipement</th><th>Detecteur</th><th>Resultat</th><th>Provenance</th><th></th></tr></thead><tbody>'+
-    (recent.length?recent.map(i=>'<tr><td class="row-title">#'+esc(i.id)+'</td><td>'+esc(dateFmt(i.created_at))+'</td><td>'+esc(i.equipment||'Non renseigne')+'</td><td>'+esc(i.detector||'—')+'</td><td>'+esc((i.defects||[]).join(', ')||i.decision||'Aucun signal')+'</td><td>'+badge(i.provenance||'non_verifiee',i.provenance==='reelle'?'ok':'warn')+'</td><td><button class="btn secondary" data-action="open-inspection" data-id="'+esc(i.id)+'">Consulter</button></td></tr>').join(''):'<tr><td colspan="7" class="table-empty">Aucune inspection enregistree.</td></tr>')+'</tbody></table></div>'
+    (recent.length?recent.map(i=>'<tr><td class="row-title">#'+esc(i.id)+'</td><td>'+esc(dateFmt(i.created_at))+'</td><td>'+esc(i.equipment||'Non renseigne')+'</td><td>'+esc(i.detector||'—')+'</td><td>'+esc((i.defects||[]).join(', ')||i.decision||'Aucun signal')+'</td><td>'+provenanceBadge(i)+'</td><td><button class="btn secondary" data-action="open-inspection" data-id="'+esc(i.id)+'">Consulter</button></td></tr>').join(''):'<tr><td colspan="7" class="table-empty">Aucune inspection enregistree.</td></tr>')+'</tbody></table></div>'
 }
 async function renderOverview(){
   await loadBase();
@@ -104,8 +121,9 @@ async function renderOverview(){
   const equip=Object.keys(a.inspections_by_equipment||{}).filter(x=>x!=='(non renseigné)').length;
   return pageHead('Vue generale','Vue complete des dossiers enregistres, avec provenance et validation distinguees.',button('Nouvelle inspection','navigate-new','accent','plus')+button('Ouvrir la supervision','navigate-models','secondary','pulse'))+
     '<div class="notice warning" style="margin-bottom:14px">Les chiffres incluent les provenances declarees. '+num(a.provenance_counts?.non_verifiee||0)+' dossiers restent non verifies; une provenance declaree ne prouve pas une origine reelle.</div>'+
-    '<div class="grid four">'+metric('Inspections enregistrees',num(a.total_inspections||0),'Toutes provenances','list','history')+metric('Statut valide',num(a.validated||0),'Statut de revue, provenance separee','shield','history','green')+metric('Signaux d anomalie',num(a.total_defects||0),'Dossiers toutes provenances','alert','history','green')+metric('Provenance declaree reelle',num(a.provenance_counts?.reelle||0),'Non authentifiee','list','history','plum')+metric('Equipements suivis',num(equip),'Contextes enregistres','equipment','equipment','plum')+metric('Alertes ouvertes',num(state.alerts.length),'A traiter','bell','analytics')+metric('Taux avec detection',pct(a.detection_rate),'Pas une precision','chart','analytics','green')+metric('Services IA disponibles',available+' / '+Object.keys(c).length,'Statut de disponibilite','pulse','models','plum')+'</div>'+
-    '<div class="split" style="margin-top:15px"><div class="stack"><section class="panel"><div class="panel-head"><div><h3>Activite des inspections</h3><p>Par jour · toutes provenances, archivees exclues</p></div>'+button('Analytics','navigate-analytics','ghost','chart')+'</div>'+chartBars(a.inspections_by_day)+'</section><section class="panel"><div class="panel-head"><div><h3>Anomalies par categorie</h3><p>Signaux detectes, sans gravite calibree</p></div>'+button('Historique','navigate-history','ghost','list')+'</div>'+chartBars(a.defects_by_class,'gold')+'</section><section class="panel"><div class="panel-head"><div><h3>Dernieres inspections</h3><p>La provenance et le statut sont affiches separement.</p></div>'+button('Tout l historique','navigate-history','ghost','arrow')+'</div>'+recentInspectionTable(state.inspections)+'</section></div>'+
+    '<section class="panel demo-filter"><label><input type="checkbox" data-include-neu-det '+(state.includeNeuDemo?'checked':'')+'> Inclure les inspections NEU-DET de demonstration dans les KPI</label><span class="muted small">'+num(a.excluded_neu_det_count||0)+' inspection(s) NEU-DET exclue(s) actuellement; provenance demo conservee.</span></section>'+
+    '<div class="grid four">'+metric('Inspections enregistrees',num(a.total_inspections||0),'Filtres actifs','list','history')+metric('Statut valide',num(a.validated||0),'Statut de revue, provenance separee','shield','history','green')+metric('Signaux d anomalie',num(a.total_defects||0),'Dossiers filtres','alert','history','green')+metric('Provenance declaree reelle',num(a.provenance_counts?.reelle||0),'Non authentifiee','list','history','plum')+metric('Equipements suivis',num(equip),'Contextes enregistres','equipment','equipment','plum')+metric('Alertes ouvertes',num(state.alerts.length),'A traiter','bell','analytics')+metric('Taux avec detection',pct(a.detection_rate),'Pas une precision','chart','analytics','green')+metric('Services IA disponibles',available+' / '+Object.keys(c).length,'Statut de disponibilite','pulse','models','plum')+'</div>'+
+    '<div class="split" style="margin-top:15px"><div class="stack"><section class="panel"><div class="panel-head"><div><h3>Activite des inspections</h3><p>Selectionnez une date pour filtrer le tableau de bord.</p></div>'+button('Analytics','navigate-analytics','ghost','chart')+'</div>'+chartHost('overview-day-chart')+'</section><section class="panel"><div class="panel-head"><div><h3>Anomalies par categorie</h3><p>Un clic applique un filtre croise.</p></div>'+button('Historique','navigate-history','ghost','list')+'</div>'+chartHost('overview-defect-chart')+'</section><section class="panel"><div class="panel-head"><div><h3>Dernieres inspections</h3><p>La provenance et le statut sont affiches separement.</p></div>'+button('Tout l historique','navigate-history','ghost','arrow')+'</div>'+recentInspectionTable(state.inspections)+'</section></div>'+
     '<div class="stack"><section class="panel"><div class="panel-head"><div><h3>Sante de la plateforme</h3><p>Etat retourne par le controle API</p></div>'+badgeForStatus(state.services?.status||'indisponible')+'</div>'+serviceRows(c)+'</section><section class="panel"><div class="panel-head"><div><h3>Alertes recentes</h3><p>'+num(state.alerts.length)+' ouvertes</p></div>'+button('Centre d alertes','navigate-alerts','ghost','arrow')+'</div>'+renderAlertList(state.alerts.slice(0,4))+'</section></div></div>'+
     '<section style="margin-top:16px"><div class="panel-head"><div><div class="eyebrow">Acces rapide</div><h3>Modules de la plateforme</h3></div></div><div class="shortcuts">'+shortcut('inspect','Inspection','Camera et import de fichiers','camera')+shortcut('new','Nouvelle inspection','Image et observation vocale','plus')+shortcut('assistant','Assistant intelligent','Questions, rapports et sources','spark')+shortcut('analytics','Analytics et Power BI','Indicateurs natifs et connexion Desktop','chart')+'</div></section>'+
     '<p class="muted small" style="margin-top:13px">Une inspection au statut « validee » peut conserver une provenance historique non verifiee. Les scores bruts ne representent pas une gravite calibree.</p>'
@@ -135,7 +153,7 @@ async function renderHistory(){
     {label:'Inspection',key:'id',render:i=>'<button class="text-button row-title" data-action="open-inspection" data-id="'+esc(i.id)+'">#'+esc(i.id)+'</button>'},
     {label:'Date',key:'created_at',render:i=>esc(dateFmt(i.created_at))},{label:'Equipement',key:'equipment',render:i=>esc(i.equipment||'Non renseigne')},
     {label:'Detecteur',key:'detector',render:i=>esc(i.detector||'—')},{label:'Anomalies',key:'defects',render:i=>esc((i.defects||[]).join(', ')||'Aucun signal')},
-    {label:'Statut',key:'status',render:i=>badgeForStatus(i.status)},{label:'Provenance',key:'provenance',render:i=>badge(i.provenance||'non_verifiee',i.provenance==='reelle'?'ok':'warn')},
+    {label:'Statut',key:'status',render:i=>badgeForStatus(i.status)},{label:'Provenance',key:'provenance',render:i=>provenanceBadge(i)},
     {label:'',key:'id',render:i=>'<button class="btn secondary" data-action="open-inspection" data-id="'+esc(i.id)+'">Consulter</button>'}
   ];
   return pageHead('Historique des inspections','Filtrez les dossiers et archivez une selection de facon reversible.')+
@@ -156,14 +174,72 @@ async function renderModels(){
   return pageHead('Supervision des modeles IA','Disponibilite issue du backend. Elle ne remplace pas une evaluation de precision.',button('Actualiser','refresh-models','secondary','refresh'))+
     '<div class="notice warning" style="margin-bottom:14px">'+icon('alert')+'Disponibilite signifie que les fichiers ou services sont detectes; ce n est pas une mesure de precision.</div>'+(rows.length?'<div class="grid three">'+rows.join('')+'</div>':emptyState('Statuts indisponibles','Le backend n expose pas d inventaire de composants.'))
 }
+function renderAnalyticsDrilldown(){
+  const f=state.analyticsFilters;
+  const rows=state.inspections.filter(i=>{
+    if(!state.includeNeuDemo&&i.dataset_source?.dataset==='NEU-DET')return false;
+    if(f.equipment&&i.equipment!==f.equipment)return false;
+    if(f.defect&&!(i.defects||[]).includes(f.defect))return false;
+    if(f.since&&i.created_at.slice(0,10)<f.since)return false;
+    if(f.until&&i.created_at.slice(0,10)>f.until)return false;
+    return true
+  }).slice(0,12);
+  return'<section class="panel drilldown-panel"><div class="panel-head"><div><h3>Inspections correspondantes</h3><p class="muted small">Drill-down vers les dossiers conserves; les lignes restent consultables.</p></div>'+badge(num(rows.length)+' ligne(s)','neutral')+'</div><div class="table-wrap"><table><thead><tr><th>ID</th><th>Date</th><th>Equipement</th><th>Classe</th><th>Source</th><th></th></tr></thead><tbody>'+
+    (rows.length?rows.map(i=>'<tr><td>#'+esc(i.id)+'</td><td>'+esc(dateFmt(i.created_at))+'</td><td>'+esc(i.equipment||'Non renseigne')+'</td><td>'+esc((i.defects||[]).join(', ')||'Aucun signal')+'</td><td>'+provenanceBadge(i)+'</td><td><button class="btn secondary" data-action="open-inspection" data-id="'+esc(i.id)+'">Consulter</button></td></tr>').join(''):'<tr><td colspan="6" class="table-empty">Aucune inspection pour cette selection.</td></tr>')+
+    '</tbody></table></div></section>'
+}
 function renderAnalyticsBody(a){
   if(!a)return emptyState('Analytics indisponibles','La route /analytics/overview ne repond pas.');
-  return'<div class="grid four">'+metric('Inspections conservees',num(a.total_inspections),'Toutes provenances','list')+metric('Provenance reelle declaree',num(a.provenance_counts?.reelle||0),'Declaration operateur','list')+metric('Non verifiees',num(a.provenance_counts?.non_verifiee||0),'A authentifier','shield')+metric('Anomalies detectees',num(a.total_defects),'Comptage backend','alert')+metric('Taux avec detection',pct(a.detection_rate),'Pas une precision','chart')+metric('Validation humaine',pct(a.validation_rate),'Statuts persistes','shield')+'</div>'+
-    '<div class="grid two" style="margin-top:14px"><section class="panel"><h3>Inspections par jour</h3><p class="muted small">Valeurs reelles de l API</p>'+chartBars(a.inspections_by_day)+'</section><section class="panel"><h3>Anomalies par categorie</h3><p class="muted small">Aucune gravite inferee</p>'+chartBars(a.defects_by_class,'gold')+'</section><section class="panel"><h3>Inspections par equipement</h3>'+chartBars(a.inspections_by_equipment,'plum')+'</section><section class="panel"><h3>Recurrences descriptives</h3><div id="recurrence-list"><div class="skeleton" style="height:75px"></div></div></section></div><p class="muted small" style="margin-top:11px">'+esc(a.note||'')+' · '+num(a.measured_duration_samples||0)+' echantillon(s) de latence.</p>'
+  const f=state.analyticsFilters,active=Object.entries(f).filter(([,v])=>v);
+  return'<section class="panel demo-filter"><label><input type="checkbox" data-include-neu-det '+(state.includeNeuDemo?'checked':'')+'> Inclure les inspections NEU-DET de demonstration dans les KPI</label><span class="muted small">'+num(a.excluded_neu_det_count||0)+' exemple(s) exclus du calcul actuel.</span></section>'+
+    '<div class="grid four">'+metric('Inspections conservees',num(a.total_inspections),'Toutes provenances filtres','list')+metric('Provenance reelle declaree',num(a.provenance_counts?.reelle||0),'Declaration operateur','list')+metric('Non verifiees',num(a.provenance_counts?.non_verifiee||0),'A authentifier','shield')+metric('Anomalies detectees',num(a.total_defects),'Comptage backend','alert')+metric('Taux avec detection',pct(a.detection_rate),'Pas une precision','chart')+metric('Validation humaine',pct(a.validation_rate),'Statuts persistes','shield')+'</div>'+
+    (active.length?'<div class="toolbar filter-chips"><span>Filtres croises :</span>'+active.map(([k,v])=>badge(k+': '+v,'neutral')).join('')+button('Effacer les filtres','clear-cross-filters','secondary','close')+'</div>':'')+
+    '<div class="grid two analytics-grid" style="margin-top:14px"><section class="panel"><h3>Activite par date</h3><p class="muted small">Cliquez sur une date pour filtrer toutes les vues.</p>'+chartHost('analytics-day-chart')+'</section><section class="panel"><h3>Anomalies par classe</h3><p class="muted small">Un clic filtre KPI, tendance et equipements.</p>'+chartHost('analytics-defect-chart')+'</section><section class="panel"><h3>Inspections par equipement</h3><p class="muted small">Selectionnez un equipement pour le drill-down.</p>'+chartHost('analytics-equipment-chart')+'</section><section class="panel"><h3>Heatmap temporelle</h3><p class="muted small">Intensite quotidienne des inspections; survolez pour les details.</p>'+chartHost('analytics-heatmap',240)+'</section><section class="panel"><h3>Recurrences descriptives</h3><div id="recurrence-list"><div class="skeleton" style="height:75px"></div></div></section></div>'+renderAnalyticsDrilldown()+'<p class="muted small" style="margin-top:11px">'+esc(a.note||'')+' · '+num(a.measured_duration_samples||0)+' echantillon(s) de latence.</p>'
+}
+function disposeAnalyticsCharts(){
+  state.analyticsCharts.forEach(chart=>{try{chart.dispose()}catch{}});state.analyticsCharts=[]
+}
+function makeBarChart(id,entries,filterKey,color){
+  const node=document.getElementById(id);if(!node||!window.echarts)return;
+  const chart=window.echarts.init(node,null,{renderer:'canvas'});state.analyticsCharts.push(chart);
+  const values=Object.entries(entries||{}).filter(([,v])=>Number(v)>=0);
+  const labels=values.map(([k])=>k),counts=values.map(([,v])=>Number(v));
+  const palette=getComputedStyle(document.documentElement),fill=color||palette.getPropertyValue('--eucalyptus').trim()||'#7C9A8A';
+  chart.setOption({animation:!matchMedia('(prefers-reduced-motion: reduce)').matches,animationDuration:700,tooltip:{trigger:'axis',axisPointer:{type:'shadow'},formatter:p=>{const x=p[0];return'<b>'+esc(x.name)+'</b><br>'+esc(x.value)+' inspection(s)<br><span class="muted">Cliquer pour filtrer les autres graphiques</span>'}},grid:{left:38,right:14,top:18,bottom:42},xAxis:{type:'category',data:labels,axisLabel:{rotate:labels.some(x=>String(x).length>12)?24:0,color:'#6B5B6D'},axisLine:{lineStyle:{color:'#D8CCBF'}}},yAxis:{type:'value',minInterval:1,splitLine:{lineStyle:{color:'#EFE8DF'}},axisLabel:{color:'#6B5B6D'}},series:[{type:'bar',data:counts,barMaxWidth:40,itemStyle:{color:fill,borderRadius:[7,7,0,0]},emphasis:{itemStyle:{color:'#A64D3C'}}}]});
+  chart.on('click',params=>{const value=params.name;if(filterKey==='date')applyCrossFilter({since:value,until:value});else applyCrossFilter({[filterKey]:value})})
+}
+function mountOverviewCharts(){
+  disposeAnalyticsCharts();const a=state.overview||{};
+  makeBarChart('overview-day-chart',a.inspections_by_day,'date');
+  makeBarChart('overview-defect-chart',a.defects_by_class,'defect','#CBAF77')
+}
+function mountAnalyticsCharts(a){
+  disposeAnalyticsCharts();
+  makeBarChart('analytics-day-chart',a.inspections_by_day,'date');
+  makeBarChart('analytics-defect-chart',a.defects_by_class,'defect','#CBAF77');
+  makeBarChart('analytics-equipment-chart',a.inspections_by_equipment,'equipment','#8A718D');
+  const node=$('#analytics-heatmap');if(!node||!window.echarts)return;
+  const entries=Object.entries(a.inspections_by_day||{});
+  if(!entries.length){node.innerHTML='<div class="empty">Aucune activite pour ce filtre.</div>';return}
+  const dates=entries.map(([d])=>d).sort();const chart=window.echarts.init(node,null,{renderer:'canvas'});state.analyticsCharts.push(chart);
+  chart.setOption({animation:!matchMedia('(prefers-reduced-motion: reduce)').matches,tooltip:{formatter:p=>'<b>'+esc(p.data[0])+'</b><br>'+esc(p.data[1])+' inspection(s) conservee(s)'},visualMap:{min:0,max:Math.max(1,...entries.map(([,n])=>Number(n))),orient:'horizontal',left:'center',bottom:0,inRange:{color:['#F8F3EB','#B8C8BE','#3A1F3D']}},calendar:{range:[dates[0],dates.at(-1)],cellSize:['auto',18],left:35,right:15,top:18,bottom:45,dayLabel:{color:'#6B5B6D',firstDay:1},monthLabel:{color:'#3A1F3D'},yearLabel:{show:false},itemStyle:{borderWidth:2,borderColor:'#fffdf8'}},series:[{type:'heatmap',coordinateSystem:'calendar',data:entries.map(([d,n])=>[d,Number(n)])}]});
+  chart.on('click',p=>{const day=p.data?.[0];if(day)applyCrossFilter({since:day,until:day})})
+}
+async function refreshAnalyticsView(){
+  const q=new URLSearchParams({provenance:'toutes',include_neu_det:String(state.includeNeuDemo)}),f=state.analyticsFilters;
+  if(f.since)q.set('since',f.since+'T00:00:00');if(f.until)q.set('until',f.until+'T23:59:59');if(f.equipment)q.set('equipment',f.equipment);if(f.defect)q.set('defect',f.defect);
+  try{state.overview=await api('/analytics/overview?'+q);const root=$('#analytics-data');if(root){root.innerHTML=renderAnalyticsBody(state.overview);mountAnalyticsCharts(state.overview);loadRecurrences()}}
+  catch(err){notify('Analytics: '+err.message,true)}
+}
+async function applyCrossFilter(changes){
+  for(const [key,value] of Object.entries(changes))state.analyticsFilters[key]=state.analyticsFilters[key]===value?null:value;
+  if(state.page!=='analytics')await handleNavigation('analytics');
+  await refreshAnalyticsView()
 }
 async function renderAnalytics(){
-  await loadBase();return pageHead('Analytics industriels','Mesures descriptives calculees sur les inspections conservees, avec provenance explicite.',button('Exporter CSV','download-csv','secondary','download'))+
-  '<div class="notice">'+icon('briefcase')+'Power BI Desktop: PostgreSQL local sur 127.0.0.1:5432. Vues: bi_fact_inspections, bi_fact_detections, bi_fact_model_signals, bi_fact_validations et bi_fact_processing_events. Guide: docs/POWER_BI.md.</div><form id="analytics-filter" class="panel" style="margin-top:12px"><div class="toolbar"><div class="field"><label for="analytics-since">Depuis</label><input id="analytics-since" type="date"></div><div class="field"><label for="analytics-until">Jusqu au</label><input id="analytics-until" type="date"></div><button class="btn" type="submit">'+icon('filter')+'Appliquer</button><button class="btn secondary" type="button" data-action="clear-analytics">Effacer</button></div></form><div id="analytics-data" style="margin-top:14px">'+renderAnalyticsBody(state.overview)+'</div><section class="panel" style="margin-top:14px"><div class="panel-head"><div><h3>Alertes ouvertes</h3><p>'+num(state.alerts.length)+' evenement(s) depuis l API</p></div></div>'+(state.alerts.length?'<div class="table-wrap"><table><thead><tr><th>Type</th><th>Inspection</th><th>Date</th><th>Message</th><th>Etat</th><th></th></tr></thead><tbody>'+state.alerts.map(a=>'<tr><td>'+esc(a.kind)+'</td><td><button class="table-sort" data-action="open-inspection" data-id="'+esc(a.inspection_id||'')+'">#'+esc(a.inspection_id||'—')+'</button></td><td>'+esc(dateFmt(a.created_at))+'</td><td>'+esc(a.message)+'</td><td>'+badgeForStatus(a.status)+'</td><td><button class="btn secondary" data-action="ack-alert" data-id="'+esc(a.id)+'">Acquitter</button></td></tr>').join('')+'</tbody></table></div>':emptyState('Aucune alerte ouverte','Les alertes persistées seront visibles ici.'))+'</section>'
+  await loadBase();const f=state.analyticsFilters;
+  return pageHead('Analytics industriels','Mesures API interactives; selectionnez une date, une classe ou un equipement pour filtrer toutes les vues.',button('Exporter CSV','download-csv','secondary','download'))+
+  '<div class="notice">'+icon('briefcase')+'Source live PostgreSQL; valeurs descriptives. Le filtre NEU-DET reste separe des inspections de production.</div><form id="analytics-filter" class="panel analytics-filters" style="margin-top:12px"><div class="filters"><div class="field"><label for="analytics-since">Depuis</label><input id="analytics-since" type="date" value="'+esc(f.since||'')+'"></div><div class="field"><label for="analytics-until">Jusqu au</label><input id="analytics-until" type="date" value="'+esc(f.until||'')+'"></div><div class="field"><label for="analytics-equipment">Equipement</label><input id="analytics-equipment" value="'+esc(f.equipment||'')+'" placeholder="Tous"></div><div class="field"><label for="analytics-defect">Classe</label><input id="analytics-defect" value="'+esc(f.defect||'')+'" placeholder="Toutes"></div><button class="btn" type="submit">'+icon('filter')+'Appliquer</button><button class="btn secondary" type="button" data-action="clear-analytics">Effacer</button></div></form><div id="analytics-data" style="margin-top:14px">'+renderAnalyticsBody(state.overview)+'</div><section class="panel" style="margin-top:14px"><div class="panel-head"><div><h3>Alertes ouvertes</h3><p>'+num(state.alerts.length)+' evenement(s) depuis l API</p></div></div>'+(state.alerts.length?'<div class="table-wrap"><table><thead><tr><th>Type</th><th>Inspection</th><th>Date</th><th>Message</th><th>Etat</th><th></th></tr></thead><tbody>'+state.alerts.map(a=>'<tr><td>'+esc(a.kind)+'</td><td><button class="table-sort" data-action="open-inspection" data-id="'+esc(a.inspection_id||'')+'">#'+esc(a.inspection_id||'')+'</button></td><td>'+esc(dateFmt(a.created_at))+'</td><td>'+esc(a.message)+'</td><td>'+badgeForStatus(a.status)+'</td><td><button class="btn secondary" data-action="ack-alert" data-id="'+esc(a.id)+'">Acquitter</button></td></tr>').join('')+'</tbody></table></div>':emptyState('Aucune alerte ouverte','Les alertes persistantes seront visibles ici.'))+'</section>'
 }
 function renderAlertTable(rows){
   if(!rows.length)return'<tr><td colspan="7" class="table-empty">Aucune alerte pour ce filtre.</td></tr>';
@@ -280,7 +356,7 @@ async function startCamera(){
   try{
     status.textContent='Demande de permission...';const id=$('#camera-select').value;
     state.cameraStream=await navigator.mediaDevices.getUserMedia({video:id?{deviceId:{exact:id}}:{facingMode:'environment'},audio:false});
-    const video=$('#live-video');video.srcObject=state.cameraStream;await video.play();$('#live-placeholder').hidden=true;
+    const video=$('#live-video');video.srcObject=state.cameraStream;await video.play();$('#live-placeholder').hidden=true;$('.camera-feed')?.classList.add('live-active');
     await listCameras(state.cameraStream.getVideoTracks()[0]?.getSettings().deviceId);
     const proto=location.protocol==='https:'?'wss':'ws';const socket=new WebSocket(proto+'://'+location.host+'/ws/live?fps='+encodeURIComponent($('#live-fps-select').value));state.ws=socket;socket.binaryType='arraybuffer';
     socket.onopen=()=>{status.textContent='Connectee au moteur YOLO11';$('[data-action="camera-pause"]').disabled=false;$('[data-action="camera-stop"]').disabled=false;state.liveTimer=setInterval(sendLiveFrame,1000/Number($('#live-fps-select').value));startCameraMeasure(video)};
@@ -307,7 +383,7 @@ function drawLive(defects=[]){
 function stopCamera(){
   if(state.liveTimer)clearInterval(state.liveTimer);state.liveTimer=null;if(state.ws&&state.ws.readyState<2)state.ws.close();state.ws=null;
   if(state.cameraStream)state.cameraStream.getTracks().forEach(t=>t.stop());state.cameraStream=null;state.framePending=false;state.paused=false;
-  const v=$('#live-video');if(v)v.srcObject=null;const p=$('#live-placeholder');if(p)p.hidden=false;
+  const v=$('#live-video');if(v)v.srcObject=null;$('.camera-feed')?.classList.remove('live-active');const p=$('#live-placeholder');if(p)p.hidden=false;
   if($('#live-status-text'))$('#live-status-text').textContent='Arretee';if($('#live-badge'))$('#live-badge').innerHTML=badge('Arretee','neutral');
   const c=$('#live-canvas');if(c){c.getContext('2d').clearRect(0,0,c.width,c.height);c.width=0;c.height=0}if(state.captureCanvas){state.captureCanvas.width=0;state.captureCanvas.height=0;state.captureCanvas=null}state.lastFrame=null;
   $$('[data-action="camera-stop"],[data-action="camera-pause"]').forEach(b=>b.disabled=true);if($('[data-action="camera-capture"]'))$('[data-action="camera-capture"]').disabled=true;
@@ -334,12 +410,12 @@ async function renderInspect(){
   return tabs+await (state.inspectionMode==='live'?renderLive():renderNew())
 }
 async function renderPage(page){
-  page=canonicalPage(page);if(state.page==='inspect'&&page!=='inspect')stopCamera();state.page=page;
+  page=canonicalPage(page);if(state.page==='inspect'&&page!=='inspect')stopCamera();disposeAnalyticsCharts();state.page=page;
   $$('.nav-link').forEach(n=>{const active=n.dataset.pageLink===page;n.classList.toggle('active',active);if(active)n.setAttribute('aria-current','page');else n.removeAttribute('aria-current')});
   $('#page-title').textContent=PAGE_INFO[page].title;$('#crumb-label').textContent=PAGE_INFO[page].title.toLocaleUpperCase('fr-FR');
   const root=$('#content');root.classList.remove('page-enter');void root.offsetWidth;root.classList.add('page-enter');root.innerHTML=loadingState();
   const renderers={overview:renderOverview,inspect:renderInspect,history:renderHistory,equipment:renderEquipment,assistant:renderAssistant,models:renderModels,documents:renderDocuments,analytics:renderAnalytics};
-  try{root.innerHTML=await renderers[page]();if(page==='analytics')loadRecurrences();if(page==='inspect'&&state.inspectionMode==='live')listCameras()}catch(err){root.innerHTML='<section class="panel">'+emptyState('Chargement impossible',err.message,'overview','Retour a la vue generale')+'</section>';notify(err.message,true)}
+  try{root.innerHTML=await renderers[page]();if(page==='analytics'){mountAnalyticsCharts(state.overview);loadRecurrences()}if(page==='overview')mountOverviewCharts();if(page==='inspect'&&state.inspectionMode==='live')listCameras();animateCounters()}catch(err){root.innerHTML='<section class="panel">'+emptyState('Chargement impossible',err.message,'overview','Retour a la vue generale')+'</section>';notify(err.message,true)}
   $('#sidebar').classList.remove('open');$('#mobile-overlay').classList.remove('show')
 }
 async function loadRecurrences(){
@@ -381,7 +457,7 @@ async function showInspection(id){
   const voiceCommand=detail.detections?.fusion?.commande_vocale_executeur;state.commandResult={inspectionId:detail.id,transcription:detail.transcript,command:voiceCommand};
   if(detail.report_id){try{report=await api('/inspections/'+id+'/report')}catch{}}
   state.correctionBoxes=[];state.removedDetections=new Set();state.selectedDetection=null;$('#modal-title').textContent='Inspection #'+id;
-  const det=detail.detections||{},decision=detail.decision||det.decision||{},summary=[['Statut',detail.status],['Provenance',detail.provenance||'non_verifiee'],['Equipement',detail.equipment||'Non renseigne'],['Detecteur',det.detector||'—'],['Decision',decision.statut||'—'],['Anomalie',decision.anomalie_observee===true?'Observee':decision.anomalie_observee===false?'Non observee':'Inconnue']];
+  const det=detail.detections||{},decision=detail.decision||det.decision||{},summary=[['Statut',detail.status],['Provenance',detail.provenance||'non_verifiee'],...(det.dataset_source?[['Source',det.dataset_source.label]]:[]),['Equipement',detail.equipment||'Non renseigne'],['Detecteur',det.detector||'—'],['Decision',decision.statut||'—'],['Anomalie',decision.anomalie_observee===true?'Observee':decision.anomalie_observee===false?'Non observee':'Inconnue']];
   $('#modal-body').innerHTML='<div class="toolbar">'+summary.map(x=>badge(esc(x[0])+': '+esc(x[1]),x[0]==='Provenance'&&detail.provenance==='reelle'?'ok':'neutral')).join('')+'</div>'+
     '<div class="modal-grid" style="margin-top:14px"><section class="panel"><h3>Image et detections</h3><div class="image-stage" style="margin-top:9px"><img id="detail-image" src="/inspections/'+esc(id)+'/image" alt="Image de inspection"><canvas id="detail-canvas"></canvas></div><div class="toolbar" style="margin-top:8px"><button class="btn secondary" data-action="annotation-toggle">Dessiner une boite manquante</button><button class="btn" data-action="save-annotation" disabled>Enregistrer correction</button><span class="muted small" id="annotation-count">Aucune correction</span></div><div id="correction-list" aria-label="Detections corrigeables"></div><div id="heatmap-block"></div><h4 style="margin-top:12px">Decision detaillee</h4><pre>'+esc(JSON.stringify(decision,null,2))+'</pre></section>'+
     '<aside class="stack"><section class="panel"><h3>Rapport et validation</h3><div>'+(voiceCommand?'<div class="notice warning">Commande vocale: '+esc(voiceCommand.action)+' · '+esc(voiceCommand.classe||'classe non determinée')+' · '+esc(voiceCommand.zone||'zone non precisee')+'. '+esc(voiceCommand.raison||'')+'</div>'+(voiceCommand.supportee&&voiceCommand.action==='detecter'&&voiceCommand.zone!=='pres_de_soudure'&&!detail.detections?.voice_command_result?'<button type="button" class="btn accent" data-action="confirm-voice-command" style="margin:8px 0">Confirmer et lancer YOLO11</button>':''):'')+(report?'<p class="muted small">Rapport #'+esc(report.report_id)+' · '+esc(report.validation?.statut||'draft')+'</p><p>'+esc(report.recommandation?.texte||report.decision?.recommandation?.texte||'')+'</p><p class="muted small">'+esc(report.decision?.limites_confiance||'')+'</p>'+renderSources(report.documents_rag?.sources||report.decision?.recherche_documentaire?.sources||[])+(report.validation?.statut==='validated'?badge('Rapport valide','ok'):'<form id="review-form" style="margin-top:9px"><div class="field"><label for="reviewer-name">Nom du technicien</label><input id="reviewer-name" name="technicien" required maxlength="100"></div><div class="field" style="margin-top:7px"><label for="review-comment">Commentaire</label><textarea id="review-comment" name="commentaire" maxlength="4000"></textarea></div><button class="btn accent" type="submit">Valider le rapport</button></form>'):'<p class="muted small">Aucun rapport disponible.</p>')+'</div></section>'+
@@ -393,7 +469,7 @@ async function showInspection(id){
 }
 function renderEquipmentDetail(name){
   const items=state.inspections.filter(i=>i.equipment===name);$('#modal-title').textContent='Equipement · '+name;
-  $('#modal-body').innerHTML='<div class="notice warning">'+icon('alert')+'Le projet n a pas de table Equipement dediee; cette fiche est derivee des contextes d inspection.</div><div class="grid three" style="margin-top:12px">'+metric('Inspections',num(items.length),'Tous statuts','list')+metric('Anomalies declarees',num(items.filter(i=>i.provenance==='reelle'&&(i.defects||[]).length).length),'Provenance declaree','alert')+metric('Derniere inspection',esc(dateFmt(items[0]?.created_at)),'Historique','clock')+'</div><section class="panel" style="margin-top:12px"><h3>Dossiers associes</h3><div class="table-wrap"><table><thead><tr><th>ID</th><th>Date</th><th>Statut</th><th>Provenance</th><th>Anomalies</th><th></th></tr></thead><tbody>'+items.map(i=>'<tr><td>#'+esc(i.id)+'</td><td>'+esc(dateFmt(i.created_at))+'</td><td>'+badgeForStatus(i.status)+'</td><td>'+badge(i.provenance||'non_verifiee',i.provenance==='reelle'?'ok':'warn')+'</td><td>'+esc((i.defects||[]).join(', ')||'—')+'</td><td><button class="btn secondary" data-action="open-inspection" data-id="'+esc(i.id)+'">Consulter</button></td></tr>').join('')+'</tbody></table></div></section>';$('#modal').showModal()
+  $('#modal-body').innerHTML='<div class="notice warning">'+icon('alert')+'Le projet n a pas de table Equipement dediee; cette fiche est derivee des contextes d inspection.</div><div class="grid three" style="margin-top:12px">'+metric('Inspections',num(items.length),'Tous statuts','list')+metric('Anomalies declarees',num(items.filter(i=>i.provenance==='reelle'&&(i.defects||[]).length).length),'Provenance declaree','alert')+metric('Derniere inspection',esc(dateFmt(items[0]?.created_at)),'Historique','clock')+'</div><section class="panel" style="margin-top:12px"><h3>Dossiers associes</h3><div class="table-wrap"><table><thead><tr><th>ID</th><th>Date</th><th>Statut</th><th>Provenance</th><th>Anomalies</th><th></th></tr></thead><tbody>'+items.map(i=>'<tr><td>#'+esc(i.id)+'</td><td>'+esc(dateFmt(i.created_at))+'</td><td>'+badgeForStatus(i.status)+'</td><td>'+provenanceBadge(i)+'</td><td>'+esc((i.defects||[]).join(', ')||'—')+'</td><td><button class="btn secondary" data-action="open-inspection" data-id="'+esc(i.id)+'">Consulter</button></td></tr>').join('')+'</tbody></table></div></section>';$('#modal').showModal()
 }
 async function renderAssistantContext(id){
   if(!id)return;const d=await api('/inspections/'+id);
@@ -410,8 +486,7 @@ async function handleSubmit(event){
   const f=event.target;
   if(f.id==='history-filter'){event.preventDefault();const d=new FormData(f);state.historyFilters={search:d.get('search'),status:d.get('status'),provenance:d.get('provenance'),since:d.get('since'),until:d.get('until'),includeArchived:d.get('include_archived')==='true'};state.selectedInspections.clear();state.pageNumber=1;await renderPage('history')}
   if(f.id==='inspection-wizard'){event.preventDefault();if(state.wizardStep!==3){notify('Terminez les etapes avant analyse.',true);return}await submitInspection(f)}
-  if(f.id==='analytics-filter'){event.preventDefault();const q=new URLSearchParams({provenance:'toutes'}),s=$('#analytics-since').value,u=$('#analytics-until').value;if(s)q.set('since',new Date(s+'T00:00:00').toISOString());if(u)q.set('until',new Date(u+'T23:59:59').toISOString());try{const a=await api('/analytics/overview?'+q);$('#analytics-data').innerHTML=renderAnalyticsBody(a);loadRecurrences()}catch(err){notify(err.message,true)}}
-  if(f.id==='doc-search'){event.preventDefault();const target=$('#doc-search-result');target.innerHTML='<div class="skeleton" style="margin-top:10px"></div>';try{const r=await api('/documents/search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:$('#doc-query').value,top_k:5})});target.innerHTML=renderSources(r.sources||[])+(r.message?'<p class="muted small">'+esc(r.message)+'</p>':'')}catch(err){target.innerHTML='<div class="notice warning">'+icon('alert')+esc(err.message)+'</div>'}}
+  if(f.id==='analytics-filter'){event.preventDefault();state.analyticsFilters={since:$('#analytics-since').value||null,until:$('#analytics-until').value||null,equipment:$('#analytics-equipment').value.trim()||null,defect:$('#analytics-defect').value.trim()||null};await refreshAnalyticsView()}if(f.id==='doc-search'){event.preventDefault();const target=$('#doc-search-result');target.innerHTML='<div class="skeleton" style="margin-top:10px"></div>';try{const r=await api('/documents/search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:$('#doc-query').value,top_k:5})});target.innerHTML=renderSources(r.sources||[])+(r.message?'<p class="muted small">'+esc(r.message)+'</p>':'')}catch(err){target.innerHTML='<div class="notice warning">'+icon('alert')+esc(err.message)+'</div>'}}
   if(f.id==='document-upload'){event.preventDefault();const node=$('#doc-upload-state');node.innerHTML='<p class="muted small">Indexation locale...</p>';try{const r=await api('/documents',{method:'POST',body:new FormData(f)});node.innerHTML='<div class="notice">'+icon('check')+esc(r.nom)+' indexe ('+num(r.chunks)+' passages).</div>';f.reset();await loadBase(true);await renderPage('documents')}catch(err){node.innerHTML='<div class="notice warning">'+icon('alert')+esc(err.message)+'</div>'}}
   if(f.id==='assistant-form'){event.preventDefault();await askAssistant(f)}
   if(f.id==='review-form'){event.preventDefault();const id=state.currentInspection?.id,payload={statut:'validated',technicien:f.elements.technicien.value,commentaire:f.elements.commentaire.value||null};try{await api('/reports/'+state.currentReportId+'/review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});notify('Validation humaine enregistree.');await showInspection(id);await loadBase(true)}catch(err){notify(err.message,true)}}
@@ -466,7 +541,8 @@ document.addEventListener('click',async(event)=>{
     if(a==='camera-capture')await captureLive();if(a==='record-audio')await toggleRecorder(b);
     if(a==='wizard-next'){if(state.wizardStep===1&&!$('#new-image').files.length){notify('Selectionnez une image avant de continuer.',true);return}if(state.wizardStep<3){state.wizardStep++;updateWizard()}}
     if(a==='wizard-back'&&state.wizardStep>0){state.wizardStep--;updateWizard()}
-    if(a==='clear-analytics'){$('#analytics-filter').reset();$('#analytics-data').innerHTML=renderAnalyticsBody(state.overview)}
+    if(a==='clear-analytics'){state.analyticsFilters={since:null,until:null,equipment:null,defect:null};$('#analytics-filter').reset();await refreshAnalyticsView()}
+    if(a==='clear-cross-filters'){state.analyticsFilters={since:null,until:null,equipment:null,defect:null};await refreshAnalyticsView()}
     if(a==='service-detail'){const x=state.services?.components?.[b.dataset.service]||{};$('#modal-title').textContent='Composant IA · '+b.dataset.service;$('#modal-body').innerHTML='<div class="config-list">'+Object.entries(x).map(([k,v])=>'<div class="config-row"><span>'+esc(k)+'</span><strong>'+esc(typeof v==='object'?JSON.stringify(v):v)+'</strong></div>').join('')+'</div><p class="muted small">Aucune mesure non exposee par le backend n est affichee.</p>';$('#modal').showModal()}
     if(a==='annotation-toggle'){state.annotationMode=!state.annotationMode;$('#detail-canvas').style.cursor=state.annotationMode?'crosshair':'default';b.textContent=state.annotationMode?'Terminer le dessin':'Dessiner une correction'}
     if(a==='correction-select'){state.selectedDetection=Number(b.dataset.index);renderCorrectionList()}
@@ -478,6 +554,7 @@ document.addEventListener('click',async(event)=>{
 document.addEventListener('submit',handleSubmit);
 document.addEventListener('change',event=>{
   if(event.target.id==='assistant-inspection')renderAssistantContext(event.target.value).catch(err=>notify(err.message,true));
+  if(event.target.matches('[data-include-neu-det]')){state.includeNeuDemo=event.target.checked;loadBase(true).then(()=>renderPage(state.page)).catch(err=>notify(err.message,true))}
   if(event.target.id==='new-image'){const f=event.target.files[0],root=$('#image-preview');if(!f||!root)return;state.selectedImageSource='operateur';$('#image-source').value='operateur';root.innerHTML='<img alt="Apercu" style="display:block;max-width:100%;max-height:230px;margin-top:9px;border-radius:10px"><span class="muted small">'+esc(f.name)+' · '+num(f.size)+' octets · fichier operateur</span>';root.querySelector('img').src=URL.createObjectURL(f)}
   if(event.target.id==='new-audio'||event.target.id==='live-audio'){const f=event.target.files[0],preview=$('#'+event.target.id+'-preview'),status=$(event.target.id==='new-audio'?'#new-record-status':'#live-record-status');if(!f)return;if(preview){preview.src=URL.createObjectURL(f);preview.hidden=false}if(status)status.textContent='Audio pret · '+num(f.size)+' octets · en attente de transcription';$$('[data-action="voice-delete"]').forEach(x=>x.disabled=false)}
   if(event.target.matches('[data-inspection-select]')){const id=Number(event.target.dataset.inspectionSelect);if(event.target.checked)state.selectedInspections.add(id);else state.selectedInspections.delete(id);renderPage('history')}
@@ -493,5 +570,5 @@ document.addEventListener('pointerup',event=>{
 $('#modal').addEventListener('close',()=>{state.annotationMode=false;state.correctionBoxes=[];state.currentReportId=null});
 function updateClock(){const now=new Date();$('#date-now').textContent=new Intl.DateTimeFormat('fr-FR',{dateStyle:'full'}).format(now);$('#time-now').textContent=new Intl.DateTimeFormat('fr-FR',{timeStyle:'medium'}).format(now)}
 updateClock();setInterval(updateClock,1000);window.addEventListener('hashchange',()=>renderPage(location.hash.slice(1)||'overview'));window.addEventListener('keydown',e=>{if(e.key==='Escape'){$('#sidebar').classList.remove('open');$('#mobile-overlay').classList.remove('show')}});window.addEventListener('beforeunload',stopCamera);
-window.addEventListener('resize',layoutInspectionCanvas);
+window.addEventListener('resize',()=>{layoutInspectionCanvas();state.analyticsCharts.forEach(chart=>{try{chart.resize()}catch{}})});
 loadBase(true).then(()=>renderPage(location.hash.slice(1)||'overview')).catch(()=>renderPage('overview'));

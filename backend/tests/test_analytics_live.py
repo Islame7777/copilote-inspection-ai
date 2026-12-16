@@ -77,6 +77,30 @@ def test_analytics_exclut_par_defaut_les_inspections_non_verifiees(client, monke
     assert client.get(f"/inspections/{response.json()['id']}").json()["provenance"] == "non_verifiee"
 
 
+def test_demo_neu_det_est_badgee_exclue_par_defaut_et_filtrable(client, monkeypatch):
+    monkeypatch.setattr(main.vision, "detecter", lambda **kwargs: {
+        "modele": "fixture.onnx", "n_defauts": 2,
+        "defauts": [
+            {"classe": "crazing", "confiance": .8, "boite": [1, 2, 20, 30]},
+            {"classe": "scratches", "confiance": .7, "boite": [22, 2, 40, 30]},
+        ],
+    })
+    response = client.post("/inspections", files={
+        "image": ("neu_det_validation.jpg", _png_bytes(), "image/jpeg")
+    }, data={"piece_type": "surface_acier", "equipment_name": "NEU-DET validation",
+             "provenance": "demo", "image_source": "dataset_demo",
+             "dataset_label": "NEU-DET", "dataset_split": "validation"})
+    assert response.status_code == 200
+    assert response.json()["dataset_source"]["label"] == "Dataset public NEU-DET (exécution réelle du pipeline)"
+    assert client.get("/analytics/overview?provenance=toutes").json()["total_inspections"] == 0
+    included = client.get("/analytics/overview?provenance=toutes&include_neu_det=true")
+    assert included.json()["total_inspections"] == 1
+    assert included.json()["defects_by_class"] == {"crazing": 1, "scratches": 1}
+    filtered = client.get("/analytics/overview?provenance=toutes&include_neu_det=true&defect=crazing")
+    assert filtered.json()["total_inspections"] == 1
+    assert filtered.json()["defects_by_class"] == {"crazing": 1}
+
+
 def test_archivage_selectif_est_reversible_et_les_inspections_sont_conservees(client, monkeypatch):
     first = _inspection(client, monkeypatch, [])["id"]
     second = _inspection(client, monkeypatch, [])["id"]
