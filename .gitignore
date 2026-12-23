@@ -1,4 +1,8 @@
-data/
+/data/*
+!/data/yolo.dvc
+!/data/best.onnx.dvc
+!/data/voix/
+!/data/voix/sps-corpus-5.0-fr.dvc
 *.db
 __pycache__/
 .env
@@ -38,6 +42,10 @@ venv/
 # Caches d'outils
 .mypy_cache/
 .ruff_cache/
+.mlflow/
+mlruns/
+.dvc/storage/
+ops/prometheus/api_key
 
 # Sauvegardes et dossiers locaux
 *.bak
@@ -45,5 +53,12 @@ venv/
 Copilote_doublon/
 docs/INVENTAIRE_DATA.txt
 
-# Modeles PatchCore (lourds, a versionner plus tard avec DVC)
-patchcore/models/
+# Modeles PatchCore : garder les artefacts locaux hors Git, suivre seulement les pointeurs DVC.
+/patchcore/models/*
+!/patchcore/models/resnet18_backbone.pt.dvc
+!/patchcore/models/metal_nut_coreset_10000_random_seed42.pt.dvc
+!/patchcore/models/patchcore_config.json.dvc
+
+# Rapports suivis par DVC : conserver les pointeurs dans Git.
+!/reports/evaluations/*.json.dvc
+!/reports/evidently/*.csv.dvc

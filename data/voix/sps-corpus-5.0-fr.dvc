@@ -1,0 +1,6 @@
+outs:
+- md5: 3499eea9438757f4fc491e18409b06ab.dir
+  size: 54343020
+  nfiles: 720
+  hash: md5
+  path: sps-corpus-5.0-fr

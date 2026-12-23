@@ -1,0 +1,25 @@
+stages:
+  evaluate_yolo_validation:
+    cmd: python scripts/evaluate_yolo.py --images /workspace/data/yolo/images/val --labels /workspace/data/yolo/labels/val --model /workspace/data/best.onnx --output reports/evaluations/yolo-validation-2026-12-22.json
+    deps:
+      - scripts/evaluate_yolo.py
+      - data/yolo
+      - data/best.onnx
+    outs:
+      - reports/evaluations/yolo-validation-2026-12-22.json
+  evaluate_evidently_drift:
+    cmd: python scripts/evaluate_evidently_drift.py --input reports/evidently/inspection-cohorts-2026-12-22.csv --json reports/evidently/inspection-drift-2026-12-22.json --html reports/evidently/inspection-drift-2026-12-22.html
+    deps:
+      - scripts/evaluate_evidently_drift.py
+      - reports/evidently/inspection-cohorts-2026-12-22.csv
+    outs:
+      - reports/evidently/inspection-drift-2026-12-22.json
+      - reports/evidently/inspection-drift-2026-12-22.html
+      - reports/evidently/inspection-drift-2026-12-22-manifest.json
+  summarize_rag_benchmark:
+    cmd: python scripts/summarize_rag.py --input docs/rag-demo/evaluation-2026-12-22.json --output docs/rag-demo/evaluation-summary.json
+    deps:
+      - scripts/summarize_rag.py
+      - docs/rag-demo/evaluation-2026-12-22.json
+    outs:
+      - docs/rag-demo/evaluation-summary.json

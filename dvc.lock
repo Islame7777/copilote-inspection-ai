@@ -1,0 +1,76 @@
+schema: '2.0'
+stages:
+  summarize_rag_benchmark:
+    cmd: python scripts/summarize_rag.py --input
+      docs/rag-demo/evaluation-2026-12-22.json --output
+      docs/rag-demo/evaluation-summary.json
+    deps:
+    - path: docs/rag-demo/evaluation-2026-12-22.json
+      hash: md5
+      md5: b23f1607376c3b0b08eca6478796abab
+      size: 14923
+      isexec: true
+    - path: scripts/summarize_rag.py
+      hash: md5
+      md5: 6463fc545c3e1af38c47f012bba9f508
+      size: 958
+      isexec: true
+    outs:
+    - path: docs/rag-demo/evaluation-summary.json
+      hash: md5
+      md5: 3816efc0cbd3ecaf5b3cea37d37ef9bc
+      size: 562
+  evaluate_yolo_validation:
+    cmd: python scripts/evaluate_yolo.py --images
+      /workspace/data/yolo/images/val --labels /workspace/data/yolo/labels/val
+      --model /workspace/data/best.onnx --output
+      reports/evaluations/yolo-validation-2026-12-22.json
+    deps:
+    - path: data/best.onnx
+      hash: md5
+      md5: 882144e511489d734a7d4d2d5d1ddc16
+      size: 10628689
+      isexec: true
+    - path: data/yolo
+      hash: md5
+      md5: 8f4225da627bcc4de919ac6e1170a7e3.dir
+      size: 26951057
+      nfiles: 3601
+    - path: scripts/evaluate_yolo.py
+      hash: md5
+      md5: c16475780f0e14f60e06370e02dec621
+      size: 8666
+      isexec: true
+    outs:
+    - path: reports/evaluations/yolo-validation-2026-12-22.json
+      hash: md5
+      md5: 0b7b5f7adba3465764043284b8a1fbf5
+      size: 2055
+  evaluate_evidently_drift:
+    cmd: python scripts/evaluate_evidently_drift.py --input
+      reports/evidently/inspection-cohorts-2026-12-22.csv --json
+      reports/evidently/inspection-drift-2026-12-22.json --html
+      reports/evidently/inspection-drift-2026-12-22.html
+    deps:
+    - path: reports/evidently/inspection-cohorts-2026-12-22.csv
+      hash: md5
+      md5: 5f03671fa4ff5d6dc1b4bd2a2f47a1f8
+      size: 1041
+    - path: scripts/evaluate_evidently_drift.py
+      hash: md5
+      md5: eb0368f91a7523ef4b1966fa510ca601
+      size: 5604
+      isexec: true
+    outs:
+    - path: reports/evidently/inspection-drift-2026-12-22-manifest.json
+      hash: md5
+      md5: 8c9f349894deb97c022273336d266870
+      size: 824
+    - path: reports/evidently/inspection-drift-2026-12-22.html
+      hash: md5
+      md5: 7ed2718193d82871d6279aa005d969d5
+      size: 3748166
+    - path: reports/evidently/inspection-drift-2026-12-22.json
+      hash: md5
+      md5: f71d2e7c3a46ab889e42a5f207c55dde
+      size: 1616

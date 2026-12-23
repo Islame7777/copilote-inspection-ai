@@ -1,0 +1,6 @@
+outs:
+- md5: 9f755afc1edcf0b9e120390312c3f65b
+  size: 46836811
+  isexec: true
+  hash: md5
+  path: resnet18_backbone.pt

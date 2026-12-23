@@ -1,0 +1,5 @@
+outs:
+- md5: ac1a84d18d38702ec253b90564d2542b
+  size: 18156
+  hash: md5
+  path: patchcore-metal-nut-2026-12-22.json

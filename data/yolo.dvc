@@ -1,0 +1,6 @@
+outs:
+- md5: 8f4225da627bcc4de919ac6e1170a7e3.dir
+  size: 26951057
+  nfiles: 3601
+  hash: md5
+  path: yolo

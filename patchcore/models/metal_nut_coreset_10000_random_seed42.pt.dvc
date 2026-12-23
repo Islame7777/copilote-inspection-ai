@@ -1,0 +1,6 @@
+outs:
+- md5: 72611c922239399f08434b9ad6023949
+  size: 15361915
+  isexec: true
+  hash: md5
+  path: metal_nut_coreset_10000_random_seed42.pt

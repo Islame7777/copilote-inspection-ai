@@ -1,0 +1,6 @@
+outs:
+- md5: 882144e511489d734a7d4d2d5d1ddc16
+  size: 10628689
+  isexec: true
+  hash: md5
+  path: best.onnx

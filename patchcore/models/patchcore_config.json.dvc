@@ -1,0 +1,6 @@
+outs:
+- md5: 7e5f6c6ac4fa7577ecad8e933f9bd73b
+  size: 830
+  isexec: true
+  hash: md5
+  path: patchcore_config.json
