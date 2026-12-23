@@ -11,11 +11,13 @@ async function main() {
   const page = await browser.newPage({ viewport: { width: 1440, height: 980 }, deviceScaleFactor: 1 });
   page.on('pageerror', error => process.stderr.write(`pageerror: ${error.message}\n`));
   try {
+    await page.goto(baseURL + '/', { waitUntil: 'domcontentloaded' });
+    await page.screenshot({ path: path.join(output, 'landing-sunset-scroll.png'), fullPage: true });
     await page.goto(baseURL + '/login', { waitUntil: 'domcontentloaded' });
     await page.screenshot({ path: path.join(output, 'login-local.png'), fullPage: true });
     await page.locator('.login-brand img').screenshot({ path: path.join(output, 'vistara-logo-login.png') });
 
-    await page.goto(baseURL + '/', { waitUntil: 'domcontentloaded' });
+    await page.goto(baseURL + '/app', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('#page-title');
     await page.waitForFunction(() => window.echarts && window.gsap);
     await page.waitForTimeout(2400);

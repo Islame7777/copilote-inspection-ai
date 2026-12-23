@@ -9,6 +9,8 @@ from app import main
 
 @pytest.fixture
 def client(monkeypatch, tmp_path):
+    # Exercise the loopback-only middleware with the same authority used by Compose.
+    monkeypatch.delenv("API_KEY", raising=False)
     test_engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -32,7 +34,7 @@ def client(monkeypatch, tmp_path):
     main.app.dependency_overrides[main.get_db] = override_get_db
 
     try:
-        with TestClient(main.app) as test_client:
+        with TestClient(main.app, base_url="http://127.0.0.1:8000") as test_client:
             yield test_client
     finally:
         main.app.dependency_overrides.clear()

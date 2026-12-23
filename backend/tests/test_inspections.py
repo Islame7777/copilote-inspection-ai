@@ -66,8 +66,29 @@ def test_create_inspection_valid_image(client, monkeypatch):
     assert body["piece_type"] == "surface_acier"
     assert body["detections"]["detector"] == "YOLO11"
     assert body["detections"]["results"] == YOLO_RESULT
+    assert body["detections"]["model_provenance"]["name"] == "yolo11"
+    assert body["detections"]["model_provenance"]["engine"] == "onnxruntime-cpu"
+    persisted = client.get(f"/inspections/{body['id']}").json()
+    assert persisted["detections"]["model_provenance"] == body["detections"]["model_provenance"]
     assert "processing_time_ms" in body
     assert "id" in body
+
+
+def test_create_inspection_persists_operator_description_in_report_and_context(client, monkeypatch):
+    monkeypatch.setattr(main.vision, "detecter", lambda **kwargs: YOLO_RESULT)
+    response = client.post(
+        "/inspections",
+        files={"image": ("test.png", image_png(), "image/png")},
+        data={"description": "Rayure près de la soudure, côté gauche."},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    persisted = client.get(f"/inspections/{body['id']}").json()
+    report = client.get(f"/inspections/{body['id']}/report").json()
+    assert persisted["description"] == "Rayure près de la soudure, côté gauche."
+    assert "description_operateur" in body["decision"]["modalites"]
+    assert report["observation_operateur"] == persisted["description"]
 
 
 def test_create_inspection_invalid_image(client, monkeypatch):

@@ -2,7 +2,7 @@
 
 <p align="center"><img src="docs/vistara-banner.svg" alt="Vistara Industria — inspection industrielle assistée" width="900"></p>
 
-[![Tests locaux](https://img.shields.io/badge/tests-116%20pass%C3%A9s-7C9A8A)](#tests)
+[![Tests locaux](https://img.shields.io/badge/tests-127%20passed-7C9A8A)](#tests)
 [![Exécution](https://img.shields.io/badge/ex%C3%A9cution-locale-3A1F3D)](#lancement)
 [![État](https://img.shields.io/badge/statut-prototype-E9D8B4)](docs/JOURNAL_FINAL.md)
 
@@ -23,7 +23,7 @@ Application locale d’assistance à l’inspection. Elle relie détection visue
 |---|---|---|
 | ![Tableau de bord](docs/screenshots/dashboard-final.png) | ![Écran d’accueil](docs/screenshots/login-local.png) | ![Analytics](docs/screenshots/analytics-final.png) |
 
-Autres captures Playwright de l’instance locale : [inspection](docs/screenshots/inspection-final.png) · [historique](docs/screenshots/history-final.png) · [équipements](docs/screenshots/equipment-final.png) · [assistant](docs/screenshots/assistant-final.png) · [modèles](docs/screenshots/models-final.png) · [documents](docs/screenshots/documents-final.png). L’écran `/login` est décoratif et ne met pas en œuvre d’authentification.
+La route `/` ouvre la landing Sunset Scroll; son bouton mène au copilote conversationnel sur `/app`. Quand `API_KEY` est configurée, les routes de données sont protégées par clé. En mode Compose local, `LOCAL_DEMO_SESSION=true` permet au backend d’émettre une session HttpOnly signée; la clé n’est jamais stockée dans le navigateur.
 
 > Le projet est un prototype de recherche. Il n'est pas certifié pour prendre des décisions de sécurité ou remplacer les procédures et l'expertise du technicien.
 
@@ -89,10 +89,12 @@ Comparaison des options : pgvector imposerait une extension PostgreSQL suppléme
 ## Lancement
 
 ```powershell
+Copy-Item .env.example .env
+# Remplacer les valeurs d’exemple par des secrets locaux uniques, puis :
 docker compose up --build
 ```
 
-Dans PowerShell, ouvrir un terminal à la racine du projet et lancer `docker compose up --build`. Attendre que les services soient `Up`, puis ouvrir `http://localhost:8000/` pour l’interface ou `http://localhost:8000/docs` pour OpenAPI. `Ctrl+C` arrête le premier plan; `docker compose down` arrête les services sans supprimer les volumes.
+Dans PowerShell, configurer `.env` avec des valeurs locales uniques puis lancer `docker compose up --build`. Ouvrir `http://127.0.0.1:8000/` pour la landing, `http://127.0.0.1:8000/app` pour l’application, ou `http://127.0.0.1:8000/docs` pour OpenAPI. Les profils optionnels s’activent avec `docker compose --profile observability up --build` ou `docker compose --profile mlops run --rm mlops ...`. `Ctrl+C` arrête le premier plan; `docker compose down` arrête les services sans supprimer les volumes.
 
 Le backend attend les poids déjà présents dans le dépôt monté : `data/best.onnx` (YOLO11) et les artefacts PatchCore configurés dans `docker-compose.yml`. Whisper et le modèle d'embeddings résident sous `data/models/`. La construction Docker installe les dépendances, elle ne télécharge aucun poids IA.
 
@@ -142,7 +144,7 @@ docker compose exec backend python -m pytest -q
 
 Les tests unitaires et API utilisent des mocks pour les modèles IA et le modèle d'embeddings. Ils vérifient extraction simulée, stockage, citations, erreurs, décisions et statuts. La transcription Whisper réelle et l'import/recherche avec embeddings réels ont également été exercés séparément; pour cette dernière, l'unique fixture était étiquetée fictive, gardée en SQLite mémoire et n'a pas été conservée. Aucun manuel industriel réel n'est disponible pour valider la pertinence métier.
 
-Dernière exécution backend : **116 tests réussis, 0 échec**. Le parcours Playwright de correction passe; la caméra virtuelle est instable (un lancement isolé passe, deux relances dépassent le seuil); la question vocale est ignorée faute de WAV cible valide. Voir le journal final pour les mesures et limites.
+Vérification locale du 22/12/2026 : **130 tests pytest réussis** dans le backend; Playwright a validé deux scénarios et ignoré le scénario voix faute de WAV cible valide. Les rapports finaux de modèles, MLOps, DVC et Evidently sont consignés dans [le rapport final de conformité](docs/RAPPORT_FINAL_CONFORMITE.md); l’exécution distante GitHub n’est pas vérifiée.
 
 Les scénarios Playwright utilisent une instance séparée sur le port 8001 et une base SQLite temporaire afin de ne pas écrire dans PostgreSQL. Commandes :
 
@@ -168,16 +170,16 @@ docker compose -p vistarae2e -f docker-compose.e2e.yml down
 - PDF scannés sans couche texte ne sont pas OCRisés.
 - La recherche cosinus parcourt les passages; un corpus volumineux appelle pgvector/ANN.
 - La proposition RAG est extractive et ne constitue pas un diagnostic.
-- Les contrôles de gravité, certification industrielle, authentification et autorisations multi-utilisateur ne sont pas implémentés.
+- Les contrôles de gravité, certification industrielle, comptes individuels et autorisations multi-utilisateur ne sont pas implémentés. Une clé API locale protège les routes de données.
 - Le WER mesuré sur 30 extraits Common Voice généralistes ne remplace pas une évaluation des commandes industrielles; les audios cibles attendus ne sont pas disponibles.
-- `/metrics` publie les compteurs HTTP Prometheus en mémoire; les fichiers de collecte sont dans `ops/`. Prometheus/Grafana ne sont pas démarrés par Compose.
-- Les outils Prefect, Pandera, Evidently, DVC et MLflow sont décrits dans `docs/MLOPS.md` et listés comme dépendances facultatives; ils ne sont pas installés dans le conteneur runtime.
+- `/metrics` publie des compteurs HTTP et IA ainsi que des histogrammes d'inférence et d'étapes; le profil Compose `observability` fournit Prometheus et Grafana. Les métriques IA redémarrent à zéro avec le backend et ne deviennent visibles qu'après trafic. Voir [l'observabilité](docs/OBSERVABILITE.md) et le [rapport final observabilité/RAG](docs/RAPPORT_FINAL_OBSERVABILITE_RAG.md) pour les limites et preuves live.
+- MLflow, DVC, Evidently et Pandera sont disponibles via les dépendances qualité et l’image isolée du profil `mlops`; ils ne sont pas ajoutés à l’image runtime.
 
 ## Résultats mesurés et documentation
 
 | Mesure réelle disponible | Résultat | Limite |
 |---|---:|---|
-| Tests API/unitaires | 116/116 | Suite backend complète réussie après le lot B |
+| Tests API/unitaires | 127/127 | Suite backend complète relancée le 22/12/2026 |
 | Voix, WER Common Voice FR | 18,01 % sans lexique; 18,30 % avec | 30 extraits, 672 mots; le lexique n’améliore pas le WER |
 | Règles / Ollama sur phrases générales | 30/30 inconnues; 27/30 inconnues (90 %) | Rejet négatif uniquement, pas de rappel positif |
 | NEU-DET validation, YOLO11 | 42 images, 7 par classe; 274,09 ms moyenne, 226,59 ms médiane | Inspections réellement persistées avec provenance `demo`; PatchCore non lancé car ses artefacts locaux ciblent `metal_nut` |
@@ -187,6 +189,7 @@ docker compose -p vistarae2e -f docker-compose.e2e.yml down
 | Micro physique, mAP, FPS webcam, ONNX INT8 | Non mesurés | Données/protocole/exécution absents; test WAV virtuel ignoré |
 
 - Rapport complet : [`docs/RAPPORT_PROJET.md`](docs/RAPPORT_PROJET.md)
+- Rapport de finalisation et vérifications récentes : [`docs/RAPPORT_FINAL_FINALISATION.md`](docs/RAPPORT_FINAL_FINALISATION.md)
 - Guide de soutenance : [`docs/GUIDE_SOUTENANCE.md`](docs/GUIDE_SOUTENANCE.md)
 - Kit Power BI : [`docs/powerbi/`](docs/powerbi/) et [`docs/POWER_BI.md`](docs/POWER_BI.md)
 - Journal de finalisation : [`docs/JOURNAL_FINAL.md`](docs/JOURNAL_FINAL.md)

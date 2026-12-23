@@ -14,6 +14,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+COPY data-quality-requirements.txt .
+RUN pip install --no-cache-dir -r data-quality-requirements.txt
+
 COPY migrations-requirements.txt .
 RUN pip install --no-cache-dir -r migrations-requirements.txt
 

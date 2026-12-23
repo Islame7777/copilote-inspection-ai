@@ -14,7 +14,7 @@ test('flux virtuel caméra reste réactif pendant deux minutes', async ({ page }
       } catch { /* trames binaires ou messages non JSON */ }
     });
   });
-  await page.goto('/');
+  await page.goto('/app');
   await page.screenshot({ path: 'docs/screenshots/dashboard-camera.png', fullPage: true });
   await page.locator('[data-page="inspect"]').first().click();
   await page.locator('[data-action="camera-start"]').click();

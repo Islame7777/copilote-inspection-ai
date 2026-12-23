@@ -3,16 +3,26 @@ services:
   db:
     image: postgres:16
     environment:
-      POSTGRES_USER: copilote
-      POSTGRES_PASSWORD: copilote
-      POSTGRES_DB: copilote
+      POSTGRES_USER: ${POSTGRES_USER:-copilote}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-copilote}
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
 
   redis:
     image: redis:7
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
 
   backend:
     build: ./backend
@@ -20,8 +30,10 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
-      - db
-      - redis
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -31,12 +43,75 @@ services:
       - ./backend/tests:/code/tests
       - ./data:/data
       - ./patchcore/models:/models:ro
+      - ./.mlflow:/mlflow:ro
+      - ./reports/evidently:/reports/evidently:ro
     environment:
+      MLFLOW_DB_PATH: /mlflow/mlflow.db
+      PROMETHEUS_READY_URL: http://prometheus:9090/-/ready
+      PROMETHEUS_QUERY_URL: http://prometheus:9090/api/v1/query
+      GRAFANA_HEALTH_URL: http://grafana:3000/api/health
+      EVIDENTLY_REPORT_JSON: /reports/evidently/inspection-drift-2026-12-22.json
+      EVIDENTLY_MANIFEST_JSON: /reports/evidently/inspection-drift-2026-12-22-manifest.json
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-copilote}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-copilote}
       PATCHCORE_BACKBONE: /models/resnet18_backbone.pt
       PATCHCORE_CORESET: /models/metal_nut_coreset_10000_random_seed42.pt
       PATCHCORE_OUTPUT: /data/anomaly_maps
       OLLAMA_BASE_URL: http://host.docker.internal:11434
     command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: ["observability"]
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./ops/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./ops/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus"]
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  grafana:
+    image: grafana/grafana:12.1.1
+    profiles: ["observability"]
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./ops/grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on:
+      - prometheus
+
+  mlops:
+    image: copilote-mlops:local
+    profiles: ["mlops"]
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.mlops
+    working_dir: /workspace
+    env_file: .env
+    environment:
+      MLFLOW_TRACKING_URI: sqlite:////workspace/.mlflow/mlflow.db
+      API_BASE_URL: http://backend:8000
+      PYTHONPATH: /workspace/backend
+    volumes:
+      - ./:/workspace
+      - ./data:/data:ro
+      - ./patchcore/models:/models:ro
+    entrypoint: ["python"]
 
 volumes:
   pgdata:
+  prometheus_data:
+  grafana_data:

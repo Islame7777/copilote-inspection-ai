@@ -108,3 +108,16 @@ def test_construction_requete_combine_vision_et_voix():
     assert "crazing" in query
     assert "gauche" in query
     assert "Craquelure côté gauche." in query
+
+
+def test_description_operateur_alimente_rag_et_synthese_multimodale():
+    description = "Rayure pr?s de la soudure, c?t? gauche."
+    query = decision.construire_requete(yolo_defaut(), None, None, description)
+    result = decision.analyser(
+        yolo_defaut(), rag={"statut": "aucune_source", "sources": []},
+        observation_textuelle=description,
+    )
+
+    assert description in query
+    assert "description_operateur" in result["modalites"]
+    assert "observation vocale exploitable" not in result["informations_manquantes"]

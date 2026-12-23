@@ -1,0 +1,58 @@
+{
+  "info": {
+    "name": "Vision Industria â€” API locale",
+    "description": "Parcours santÃ©, inspection, consultation et validation humaine. Les requÃªtes protÃ©gÃ©es utilisent X-API-Key lorsque API_KEY est configurÃ©e cÃ´tÃ© serveur.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://127.0.0.1:8000" },
+    { "key": "apiKey", "value": "" },
+    { "key": "inspectionId", "value": "" },
+    { "key": "technician", "value": "Technicien de demonstration" },
+    { "key": "imagePath", "value": "" },
+    { "key": "audioPath", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Health public",
+      "request": { "method": "GET", "url": "{{baseUrl}}/health" }
+    },
+    {
+      "name": "CrÃ©er une inspection (image et audio optionnel)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "X-API-Key", "value": "{{apiKey}}", "type": "text" }],
+        "body": { "mode": "formdata", "formdata": [
+          { "key": "image", "type": "file", "src": "{{imagePath}}" },
+          { "key": "audio", "type": "file", "src": "{{audioPath}}" },
+          { "key": "piece_type", "value": "surface_acier", "type": "text" }
+        ] },
+        "url": "{{baseUrl}}/inspections"
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 200 || pm.response.code === 201) {", "  pm.collectionVariables.set('inspectionId', String(pm.response.json().id));", "}"] } }]
+    },
+    {
+      "name": "Lire une inspection",
+      "request": { "method": "GET", "header": [{ "key": "X-API-Key", "value": "{{apiKey}}", "type": "text" }], "url": "{{baseUrl}}/inspections/{{inspectionId}}" }
+    },
+    {
+      "name": "Valider le rapport par un technicien",
+      "request": { "method": "POST", "header": [{ "key": "X-API-Key", "value": "{{apiKey}}", "type": "text" }], "body": { "mode": "urlencoded", "urlencoded": [
+        { "key": "technicien", "value": "{{technician}}", "type": "text" },
+        { "key": "comment", "value": "Revu dans la demonstration", "type": "text" }
+      ] }, "url": "{{baseUrl}}/inspections/{{inspectionId}}/validate" }
+    },
+    {
+      "name": "Erreur attendue â€” inspection absente",
+      "request": { "method": "GET", "header": [{ "key": "X-API-Key", "value": "{{apiKey}}", "type": "text" }], "url": "{{baseUrl}}/inspections/999999999" }
+    },
+    {
+      "name": "Erreur attendue â€” authentification manquante",
+      "request": { "method": "GET", "url": "{{baseUrl}}/inspections?limit=1" }
+    },
+    {
+      "name": "Transcrire un fichier audio",
+      "request": { "method": "POST", "header": [{ "key": "X-API-Key", "value": "{{apiKey}}", "type": "text" }], "body": { "mode": "formdata", "formdata": [{ "key": "audio", "type": "file", "src": "{{audioPath}}" }] }, "url": "{{baseUrl}}/transcriptions" }
+    }
+  ]
+}

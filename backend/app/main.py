@@ -1,4 +1,7 @@
 import json
+import hashlib
+import ipaddress
+import sqlite3
 import logging
 import os
 import re
@@ -11,13 +14,16 @@ import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
-from urllib.parse import urlparse
-from datetime import datetime, timedelta
+from urllib.parse import urlencode, urlparse
+from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 
 import cv2
 import numpy as np
+import redis as redis_client
 from fastapi import FastAPI, UploadFile, File, Depends, HTTPException, Form, status, Query, WebSocket, WebSocketDisconnect, Request
+from fastapi.responses import JSONResponse, RedirectResponse
 from PIL import Image
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -26,6 +32,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text, func
 
 from .db import Base, engine, get_db, SessionLocal
+from .config import settings
 from . import models
 from .schemas import (
     AssistantRequest, DocumentSearchRequest, InspectionCorrectionRequest, PieceType,
@@ -39,6 +46,7 @@ from . import fusion
 from . import decision, rag
 from . import embeddings
 from . import voice_commands
+from . import data_quality
 from .embeddings import EmbeddingIndisponible
 
 
@@ -50,6 +58,32 @@ async def lifespan(_app):
 
 app = FastAPI(title="Vistara Industria | Copilote d'inspection industrielle",
               lifespan=lifespan)
+
+def _local_host(host_header: str) -> bool:
+    """Allow only loopback authorities and the Compose backend port (DNS rebinding defense)."""
+    try:
+        parsed = urlparse("//" + host_header)
+        hostname = parsed.hostname
+        port = parsed.port
+        if (not hostname or parsed.username or parsed.password or parsed.path or parsed.query
+                or parsed.fragment or port not in (None, 8000)):
+            return False
+        if hostname.casefold() == "localhost":
+            return True
+        return ipaddress.ip_address(hostname).is_loopback
+    except ValueError:
+        return False
+
+
+def _origin_matches(origin: str, host: str, scheme: str) -> bool:
+    try:
+        parsed = urlparse(origin)
+        return (parsed.scheme.casefold() == scheme.casefold()
+                and parsed.netloc.casefold() == host.casefold()
+                and not parsed.username and not parsed.password
+                and parsed.path in ("", "/") and not parsed.query and not parsed.fragment)
+    except ValueError:
+        return False
 logger = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -64,6 +98,218 @@ MAX_DOCUMENT_BYTES = rag.MAX_DOCUMENT_BYTES
 VISTARA_LOGO_NAME = "Logo technologique Vistara Industria.png"
 _METRICS_LOCK = threading.Lock()
 _HTTP_METRICS: dict[tuple[str, str, int], list[float]] = {}
+_MODEL_METRICS: dict[tuple[str, str, str], list[float]] = {}
+_PIPELINE_METRICS: dict[str, list[float]] = {}
+_VOICE_METRICS: dict[str, list[float]] = {}
+_STAGE_METRICS: dict[tuple[str, str], list[float]] = {}
+_DETECTION_TOTALS: dict[str, int] = {}
+_PATCHCORE_SCORE_HISTOGRAMS: dict[str, dict] = {}
+_RAG_METRICS: dict[str, list[float]] = {}
+_HISTOGRAMS: dict[tuple[str, tuple[str, ...]], dict] = {}
+_DEPENDENCY_STATUS = {"postgresql": 0, "redis": 0}
+_DURATION_BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0)
+
+
+def _record_metric(store, key, duration_s: float):
+    with _METRICS_LOCK:
+        metric = store.setdefault(key, [0.0, 0.0])
+        metric[0] += 1
+        metric[1] += max(0.0, duration_s)
+
+
+def _record_histogram(name: str, labels: tuple[str, ...], value: float,
+                      buckets: tuple[float, ...] = _DURATION_BUCKETS):
+    if not np.isfinite(value) or value < 0:
+        return
+    key = (name, labels)
+    with _METRICS_LOCK:
+        histogram = _HISTOGRAMS.setdefault(key, {
+            "count": 0, "sum": 0.0, "buckets": [0] * len(buckets),
+        })
+        histogram["count"] += 1
+        histogram["sum"] += value
+        for index, upper_bound in enumerate(buckets):
+            if value <= upper_bound:
+                histogram["buckets"][index] += 1
+
+
+def _record_inference(model: str, model_version: str, outcome: str,
+                      duration_s: float):
+    key = (model, model_version, outcome)
+    _record_metric(_MODEL_METRICS, key, duration_s)
+    _record_histogram("vistara_model_inference_duration_seconds", key, duration_s)
+
+
+def _record_stage(stage: str, outcome: str, duration_s: float):
+    key = (stage, outcome)
+    _record_metric(_STAGE_METRICS, key, duration_s)
+    _record_histogram("vistara_pipeline_stage_duration_seconds", key, duration_s)
+
+
+def _record_rag(outcome: str, duration_s: float):
+    _record_metric(_RAG_METRICS, outcome, duration_s)
+    _record_histogram("vistara_rag_search_duration_seconds", (outcome,), duration_s)
+
+
+def _render_histograms(rows: list[str], name: str, label_names: tuple[str, ...],
+                       snapshots: list[tuple[tuple[str, ...], dict]],
+                       buckets: tuple[float, ...] = _DURATION_BUCKETS):
+    rows.extend([f"# HELP {name} Observed duration or score distribution.",
+                 f"# TYPE {name} histogram"])
+    for labels, histogram in snapshots:
+        label_prefix = ",".join(f'{label}="{value}"'
+                                for label, value in zip(label_names, labels))
+        for upper_bound, bucket_count in zip(buckets, histogram["buckets"]):
+            suffix = f",{label_prefix}" if label_prefix else ""
+            rows.append(f'{name}_bucket{{le="{upper_bound}"{suffix}}} {bucket_count}')
+        suffix = f",{label_prefix}" if label_prefix else ""
+        rows.append(f'{name}_bucket{{le="+Inf"{suffix}}} {histogram["count"]}')
+        rows.append(f'{name}_sum{{{label_prefix}}} {histogram["sum"]:.9f}' if label_prefix
+                    else f'{name}_sum {histogram["sum"]:.9f}')
+        rows.append(f'{name}_count{{{label_prefix}}} {histogram["count"]}' if label_prefix
+                    else f'{name}_count {histogram["count"]}')
+
+
+def _dependency_status() -> dict[str, int]:
+    status = {"postgresql": 0, "redis": 0}
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+        status["postgresql"] = 1
+    except Exception:
+        pass
+    client = None
+    try:
+        client = redis_client.Redis.from_url(
+            settings.redis_url, socket_connect_timeout=0.5, socket_timeout=0.5,
+            health_check_interval=0,
+        )
+        status["redis"] = int(bool(client.ping()))
+    except Exception:
+        pass
+    finally:
+        if client is not None:
+            client.close()
+    return status
+
+
+def _container_resource_snapshot() -> dict[str, float]:
+    """Read Linux cgroup-v2 counters for this container, not Windows host totals."""
+    values = {}
+    try:
+        cpu_stat = Path("/sys/fs/cgroup/cpu.stat")
+        if cpu_stat.is_file():
+            fields = dict(line.split(maxsplit=1) for line in cpu_stat.read_text().splitlines()
+                          if len(line.split(maxsplit=1)) == 2)
+            if "usage_usec" in fields:
+                values["cpu_usage_seconds_total"] = int(fields["usage_usec"]) / 1_000_000
+    except (OSError, ValueError):
+        pass
+    try:
+        memory_current = Path("/sys/fs/cgroup/memory.current")
+        memory_max = Path("/sys/fs/cgroup/memory.max")
+        if memory_current.is_file():
+            values["memory_bytes"] = int(memory_current.read_text().strip())
+        if memory_max.is_file() and memory_max.read_text().strip() != "max":
+            values["memory_limit_bytes"] = int(memory_max.read_text().strip())
+    except (OSError, ValueError):
+        pass
+    return values
+
+
+@lru_cache(maxsize=32)
+def _sha256_model_file(path: str, size: int, modified_ns: int) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as model_file:
+        for block in iter(lambda: model_file.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _artifact_sha256(path: Path) -> str | None:
+    try:
+        stat_result = path.stat()
+        if not path.is_file():
+            return None
+        return _sha256_model_file(str(path.resolve()), stat_result.st_size,
+                                  stat_result.st_mtime_ns)
+    except OSError:
+        return None
+
+
+def _model_provenance(piece_type: PieceType) -> dict:
+    if piece_type == PieceType.metal_nut:
+        name = "patchcore-metal_nut"
+        engine = "pytorch"
+        files = {"backbone": patchcore.BACKBONE_PATH,
+                 "coreset": patchcore.CORESET_PATH}
+    else:
+        name = "yolo11"
+        engine = "onnxruntime-cpu"
+        files = {"model": Path(vision.MODEL_PATH)}
+    hashes = {label: _artifact_sha256(path) for label, path in files.items()}
+    if all(hashes.values()):
+        manifest = json.dumps(hashes, sort_keys=True, separators=(",", ":"))
+        digest = hashlib.sha256(manifest.encode("utf-8")).hexdigest()
+    else:
+        digest = None
+    return {"name": name, "version": f"sha256:{digest}" if digest else "unavailable",
+            "sha256": digest, "artifact_sha256": hashes, "engine": engine,
+            "recorded_at_utc": datetime.now(timezone.utc).isoformat()}
+
+
+def _transcrire_mesure(path: str) -> dict:
+    started = time.perf_counter()
+    try:
+        result = voice.transcrire(path)
+    except voice.VoixIndisponible:
+        duration = time.perf_counter() - started
+        _record_metric(_VOICE_METRICS, "unavailable", duration)
+        _record_histogram("vistara_transcription_duration_seconds", ("unavailable",), duration)
+        _record_stage("whisper_transcription", "unavailable", duration)
+        raise
+    except Exception:
+        duration = time.perf_counter() - started
+        _record_metric(_VOICE_METRICS, "error", duration)
+        _record_histogram("vistara_transcription_duration_seconds", ("error",), duration)
+        _record_stage("whisper_transcription", "error", duration)
+        raise
+    outcome = result.get("statut", "ok")
+    if outcome not in {"ok", "incertain", "vide"}:
+        outcome = "error"
+    duration = time.perf_counter() - started
+    _record_metric(_VOICE_METRICS, outcome, duration)
+    _record_histogram("vistara_transcription_duration_seconds", (outcome,), duration)
+    _record_stage("whisper_transcription", outcome, duration)
+    return result
+
+
+def _rechercher_rag_mesure(db: Session, query: str, top_k: int = 5) -> dict:
+    started = time.perf_counter()
+    outcome = "error"
+    try:
+        result = rag.rechercher(db, query, top_k)
+        outcome = ("success" if result.get("statut") == "sources_trouvees"
+                   else "no_source" if result.get("statut") in {
+                       "aucune_source", "aucune_source_pertinente"}
+                   else "error")
+        return result
+    finally:
+        duration = time.perf_counter() - started
+        _record_rag(outcome, duration)
+        _record_stage("rag_search", outcome, duration)
+
+
+@app.middleware("http")
+async def local_origin_protection(request: Request, call_next):
+    """Restrict browser-facing HTTP to loopback authorities and same-origin requests."""
+    host = request.headers.get("host", "")
+    if not _local_host(host):
+        return JSONResponse(status_code=403, content={"detail": "Hôte local invalide."})
+    origin = request.headers.get("origin")
+    if origin is not None and not _origin_matches(origin, host, request.url.scheme):
+        return JSONResponse(status_code=403, content={"detail": "Origine externe refusée."})
+    return await call_next(request)
 
 
 @app.get("/health")
@@ -237,17 +483,89 @@ async def request_observability(request: Request, call_next):
 
 @app.get("/metrics", include_in_schema=False)
 def prometheus_metrics():
-    """Minimal Prometheus exposition using bounded route labels and process-local counters."""
-    rows = ["# HELP vistara_http_requests_total HTTP requests handled by this process.",
-            "# TYPE vistara_http_requests_total counter",
-            "# HELP vistara_http_request_duration_seconds_sum Cumulative HTTP request time.",
-            "# TYPE vistara_http_request_duration_seconds_sum counter"]
+    """Expose bounded counters, gauges and bucketed histograms without user data."""
+    dependency_status = _dependency_status()
+    resources = _container_resource_snapshot()
     with _METRICS_LOCK:
         snapshot = [(key, values[:]) for key, values in _HTTP_METRICS.items()]
+        model_snapshot = [(key, values[:]) for key, values in _MODEL_METRICS.items()]
+        pipeline_snapshot = [(key, values[:]) for key, values in _PIPELINE_METRICS.items()]
+        voice_snapshot = [(key, values[:]) for key, values in _VOICE_METRICS.items()]
+        stage_snapshot = [(key, values[:]) for key, values in _STAGE_METRICS.items()]
+        rag_snapshot = [(key, values[:]) for key, values in _RAG_METRICS.items()]
+        detection_snapshot = dict(_DETECTION_TOTALS)
+        histogram_snapshot = [(key, {"count": value["count"], "sum": value["sum"],
+                                    "buckets": value["buckets"][:]})
+                              for key, value in _HISTOGRAMS.items()]
+    rows = ["# HELP vistara_http_requests_total HTTP requests handled by this process.",
+            "# TYPE vistara_http_requests_total counter",
+            "# HELP vistara_model_inferences_total Model inference calls.",
+            "# TYPE vistara_model_inferences_total counter",
+            "# HELP vistara_yolo_detections_total YOLO detections returned by successful inferences.",
+            "# TYPE vistara_yolo_detections_total counter",
+            "# HELP vistara_inspection_pipeline_total End-to-end inspection pipeline calls.",
+            "# TYPE vistara_inspection_pipeline_total counter",
+            "# HELP vistara_pipeline_stage_total Instrumented pipeline stage calls.",
+            "# TYPE vistara_pipeline_stage_total counter",
+            "# HELP vistara_transcriptions_total Faster-Whisper transcription calls.",
+            "# TYPE vistara_transcriptions_total counter",
+            "# HELP vistara_rag_searches_total RAG retrieval calls by bounded outcome.",
+            "# TYPE vistara_rag_searches_total counter",
+            "# HELP vistara_dependency_up PostgreSQL and Redis dependency reachability (1=up).",
+            "# TYPE vistara_dependency_up gauge",
+            "# HELP vistara_container_cpu_usage_seconds_total Cgroup CPU time for this backend container.",
+            "# TYPE vistara_container_cpu_usage_seconds_total counter",
+            "# HELP vistara_container_memory_bytes Current cgroup memory for this backend container.",
+            "# TYPE vistara_container_memory_bytes gauge",
+            "# HELP vistara_container_memory_limit_bytes Cgroup memory limit for this backend container.",
+            "# TYPE vistara_container_memory_limit_bytes gauge"]
     for (method, route, status_code), (count, duration) in snapshot:
         labels = f'method="{method}",route="{route}",status="{status_code}"'
         rows.append(f"vistara_http_requests_total{{{labels}}} {int(count)}")
         rows.append(f"vistara_http_request_duration_seconds_sum{{{labels}}} {duration:.6f}")
+    for (model, model_version, outcome), (count, duration) in model_snapshot:
+        labels = f'model="{model}",model_version="{model_version}",outcome="{outcome}"'
+        rows.append(f"vistara_model_inferences_total{{{labels}}} {int(count)}")
+    for model_version, count in detection_snapshot.items():
+        rows.append(f'vistara_yolo_detections_total{{model_version="{model_version}"}} {count}')
+    for outcome, (count, _duration) in pipeline_snapshot:
+        labels = f'outcome="{outcome}"'
+        rows.append(f"vistara_inspection_pipeline_total{{{labels}}} {int(count)}")
+    for (stage, outcome), (count, _duration) in stage_snapshot:
+        rows.append(f'vistara_pipeline_stage_total{{stage="{stage}",outcome="{outcome}"}} {int(count)}')
+    for outcome, (count, duration) in voice_snapshot:
+        labels = f'outcome="{outcome}"'
+        rows.append(f"vistara_transcriptions_total{{{labels}}} {int(count)}")
+    for outcome, (count, _duration) in rag_snapshot:
+        rows.append(f'vistara_rag_searches_total{{outcome="{outcome}"}} {int(count)}')
+    for dependency, up in dependency_status.items():
+        rows.append(f'vistara_dependency_up{{dependency="{dependency}"}} {up}')
+    if "cpu_usage_seconds_total" in resources:
+        rows.append("vistara_container_cpu_usage_seconds_total " +
+                    f'{resources["cpu_usage_seconds_total"]:.6f}')
+    if "memory_bytes" in resources:
+        rows.append(f'vistara_container_memory_bytes {resources["memory_bytes"]:.0f}')
+    if "memory_limit_bytes" in resources:
+        rows.append(f'vistara_container_memory_limit_bytes {resources["memory_limit_bytes"]:.0f}')
+    for name in ("vistara_model_inference_duration_seconds",
+                 "vistara_inspection_pipeline_duration_seconds",
+                 "vistara_pipeline_stage_duration_seconds",
+                 "vistara_transcription_duration_seconds",
+                 "vistara_rag_search_duration_seconds",
+                 "vistara_patchcore_anomaly_score"):
+        label_names = {
+            "vistara_model_inference_duration_seconds": ("model", "model_version", "outcome"),
+            "vistara_inspection_pipeline_duration_seconds": ("outcome",),
+            "vistara_pipeline_stage_duration_seconds": ("stage", "outcome"),
+            "vistara_transcription_duration_seconds": ("outcome",),
+            "vistara_rag_search_duration_seconds": ("outcome",),
+            "vistara_patchcore_anomaly_score": ("model_version",),
+        }[name]
+        buckets = ((0.1, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0)
+                   if name == "vistara_patchcore_anomaly_score" else _DURATION_BUCKETS)
+        samples = [(labels, histogram) for (metric_name, labels), histogram
+                   in histogram_snapshot if metric_name == name]
+        _render_histograms(rows, name, label_names, samples, buckets)
     return StreamingResponse(iter(["\n".join(rows) + "\n"]), media_type="text/plain; version=0.0.4; charset=utf-8")
 
 
@@ -261,13 +579,23 @@ def _ollama_base_url():
 
 @app.get("/", include_in_schema=False)
 def accueil():
+    return FileResponse(STATIC_DIR / "welcome.html")
+
+
+@app.get("/app", include_in_schema=False)
+def application():
     return FileResponse(STATIC_DIR / "index.html")
 
 
 @app.get("/login", include_in_schema=False)
 def local_login_screen():
-    """Preview the local access design; it intentionally does not authenticate users."""
-    return FileResponse(STATIC_DIR / "login.html")
+    return RedirectResponse(url="/app", status_code=307)
+
+
+@app.get("/welcome", include_in_schema=False)
+def landing_page():
+    return FileResponse(STATIC_DIR / "welcome.html")
+
 
 
 def _save(f: UploadFile, max_bytes: int = MAX_IMAGE_BYTES,
@@ -299,6 +627,7 @@ def create_inspection(
     audio: UploadFile | None = File(None),
     piece_type: PieceType = Form(PieceType.surface_acier),
     equipment_name: str | None = Form(None),
+    description: str | None = Form(None),
     provenance: str = Form("non_verifiee"),
     image_source: str = Form("operateur"),
     dataset_label: str | None = Form(None),
@@ -307,6 +636,8 @@ def create_inspection(
 ):
     if provenance not in {"reelle", "demo", "test", "non_verifiee"}:
         raise HTTPException(status_code=422, detail="Provenance invalide.")
+    if description and len(description.strip()) > 2000:
+        raise HTTPException(status_code=422, detail="La description ne peut pas depasser 2000 caracteres.")
     if image_source not in {"operateur", "dataset_demo"}:
         raise HTTPException(status_code=422, detail="Source d'image invalide.")
     if image_source == "dataset_demo" and provenance == "reelle":
@@ -322,15 +653,38 @@ def create_inspection(
     audio_path = None
     correlation_id = _current_correlation_id()
     event_log = []
+    pipeline_started = time.perf_counter()
+    pipeline_outcome = "error"
 
     try:
+        validation_started = time.perf_counter()
         image_path = _save(image, MAX_IMAGE_BYTES, {".jpg", ".jpeg", ".png", ".webp", ".bmp"})
+        _record_stage("image_validation", "success", time.perf_counter() - validation_started)
         event_log.append(("image_received", None, {"bytes": Path(image_path).stat().st_size}))
 
         start_time = time.perf_counter()
+        model = "patchcore" if piece_type == PieceType.metal_nut else "yolo11"
+        model_provenance = _model_provenance(piece_type)
+        model_version = model_provenance["version"]
 
         if piece_type == PieceType.metal_nut:
-            patchcore_result = patchcore.detect_anomalies(image_path)
+            inference_started = time.perf_counter()
+            try:
+                patchcore_result = patchcore.detect_anomalies(image_path)
+            except Exception:
+                duration = time.perf_counter() - inference_started
+                _record_inference(model, model_version, "error", duration)
+                _record_stage("model_inference", "error", duration)
+                raise
+            duration = time.perf_counter() - inference_started
+            _record_inference(model, model_version, "success", duration)
+            _record_stage("model_inference", "success", duration)
+            data_quality.validate_patchcore_result(patchcore_result)
+            score = patchcore_result.get("image_score")
+            if isinstance(score, (int, float)) and np.isfinite(score):
+                _record_histogram("vistara_patchcore_anomaly_score",
+                                  (model_version,), float(score),
+                                  (0.1, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0))
 
             detections = {
                 "detector": "PatchCore",
@@ -338,17 +692,33 @@ def create_inspection(
             }
 
         else:
-            yolo_result = vision.detecter(
-                chemin_image=image_path,
-                conf=0.25,
-                imgsz=640,
-            )
+            inference_started = time.perf_counter()
+            try:
+                yolo_result = vision.detecter(
+                    chemin_image=image_path,
+                    conf=0.25,
+                    imgsz=640,
+                )
+            except Exception:
+                duration = time.perf_counter() - inference_started
+                _record_inference(model, model_version, "error", duration)
+                _record_stage("model_inference", "error", duration)
+                raise
+            duration = time.perf_counter() - inference_started
+            _record_inference(model, model_version, "success", duration)
+            _record_stage("model_inference", "success", duration)
+            data_quality.validate_yolo_defects(yolo_result.get("defauts", []))
+            with _METRICS_LOCK:
+                _DETECTION_TOTALS[model_version] = (
+                    _DETECTION_TOTALS.get(model_version, 0) +
+                    len(yolo_result.get("defauts", [])))
 
             detections = {
                 "detector": "YOLO11",
                 "confidence_threshold": 0.25,
                 "results": yolo_result,
             }
+        detections["model_provenance"] = model_provenance
         if dataset_label == "NEU-DET":
             detections["dataset_source"] = {
                 "dataset": "NEU-DET",
@@ -376,7 +746,7 @@ def create_inspection(
 
             try:
                 voice_started = time.perf_counter()
-                voix = voice.transcrire(audio_path)
+                voix = _transcrire_mesure(audio_path)
                 voice_duration = round((time.perf_counter() - voice_started) * 1000, 2)
                 event_log.append(("transcription_completed", voice_duration,
                                   {"status": voix.get("statut", "ok")}))
@@ -397,12 +767,20 @@ def create_inspection(
                 voice_info = {"statut": "indisponible", "detail": str(exc)}
 
             if voice_info["statut"] != "indisponible":
-                fusion_result = fusion.croiser(
-                    transcript,
-                    detections,
-                    piece_type.value,
-                    _taille_image(image_path),
-                )
+                fusion_started = time.perf_counter()
+                try:
+                    fusion_result = fusion.croiser(
+                        transcript,
+                        detections,
+                        piece_type.value,
+                        _taille_image(image_path),
+                    )
+                except Exception:
+                    _record_stage("multimodal_fusion", "error",
+                                  time.perf_counter() - fusion_started)
+                    raise
+                _record_stage("multimodal_fusion", "success",
+                              time.perf_counter() - fusion_started)
                 if voice_info["incertitudes"]:
                     fusion_result["incertitudes_voix"] = voice_info["incertitudes"]
                 fusion_result["commande_vocale"] = fusion.extraire_commande(
@@ -444,15 +822,18 @@ def create_inspection(
             inspection_id=insp.id,
             equipment_name=equipment_name.strip()[:200] if equipment_name else None,
             details={"piece_type": piece_type.value, "image_source": image_source,
+                     **({"description": description.strip()} if description and description.strip() else {}),
                      **({"dataset_label": dataset_label, "dataset_split": dataset_split}
                         if dataset_label else {})},
         ))
 
-        rag_query = decision.construire_requete(detections, transcript, fusion_result)
+        description = description.strip() if description and description.strip() else None
+        rag_query = decision.construire_requete(
+            detections, transcript, fusion_result, description)
         rag_started = time.perf_counter()
         try:
             with db.begin_nested():
-                rag_result = rag.rechercher(db, rag_query)
+                rag_result = _rechercher_rag_mesure(db, rag_query)
         except EmbeddingIndisponible as exc:
             rag_result = {"statut": "erreur", "sources": [], "proposition": None,
                           "message": str(exc)}
@@ -466,7 +847,7 @@ def create_inspection(
                 "source_count": len(rag_result.get("sources", []))})
         decision_result = decision.analyser(
             detections, transcript, fusion_result, voice_info, rag_result,
-            equipment_name.strip() if equipment_name else None,
+            equipment_name.strip() if equipment_name else None, description,
         )
         detections["rag"] = rag_result
         detections["decision"] = decision_result
@@ -476,6 +857,7 @@ def create_inspection(
         insp.detections = dict(detections)
         flag_modified(insp, "detections")
 
+        report_started = time.perf_counter()
         report_content = {
             "inspection_id": insp.id,
             "date": insp.created_at.isoformat() if insp.created_at else None,
@@ -488,6 +870,7 @@ def create_inspection(
             },
             "image_source": image_source,
             "dataset_source": detections.get("dataset_source"),
+            "observation_operateur": description,
             "observation_vocale": {"texte": transcript, "details": voice_info},
             "fusion": fusion_result,
             "incertitudes": decision_result["incertitudes"],
@@ -506,6 +889,7 @@ def create_inspection(
         db.add(report)
         db.flush()
         db.add(models.ReportReview(report_id=report.id, status="draft"))
+        _record_stage("report_draft", "success", time.perf_counter() - report_started)
         _event(db, correlation_id, "decision_created", insp.id,
                details={"status": decision_result.get("statut")})
         _event(db, correlation_id, "report_draft_created", insp.id,
@@ -518,6 +902,7 @@ def create_inspection(
                    "Anomalie observée par le pipeline; confirmer par une revue technicien.")
         db.commit()
         db.refresh(insp)
+        pipeline_outcome = "success"
 
         return {
             "id": insp.id,
@@ -564,6 +949,10 @@ def create_inspection(
         raise
 
     finally:
+        pipeline_duration = time.perf_counter() - pipeline_started
+        _record_metric(_PIPELINE_METRICS, pipeline_outcome, pipeline_duration)
+        _record_histogram("vistara_inspection_pipeline_duration_seconds",
+                          (pipeline_outcome,), pipeline_duration)
         image.file.close()
         if audio is not None:
             audio.file.close()
@@ -587,6 +976,7 @@ def get_inspection(insp_id: int, db: Session = Depends(get_db)):
         "status": insp.status,
         "provenance": insp.provenance,
         "equipment": context.equipment_name if context else None,
+        "description": ((context.details or {}).get("description") if context else None),
         "report_id": report.id if report else None,
         "transcript": insp.transcript,
         "detections": insp.detections,
@@ -1038,6 +1428,135 @@ def system_status(db: Session = Depends(get_db)):
             "components": components, "checked_at": datetime.utcnow().isoformat() + "Z"}
 
 
+@app.get("/monitoring/status")
+def monitoring_service_status():
+    """Probe configured Prometheus and Grafana readiness endpoints without credentials."""
+    import urllib.request
+
+    targets = {
+        "prometheus": os.getenv("PROMETHEUS_READY_URL", "http://prometheus:9090/-/ready"),
+        "grafana": os.getenv("GRAFANA_HEALTH_URL", "http://grafana:3000/api/health"),
+    }
+    components = {}
+    for name, url in targets.items():
+        try:
+            with urllib.request.urlopen(url, timeout=0.6) as response:
+                components[name] = {"status": "operationnel" if 200 <= response.status < 300
+                                    else "degrade", "http_status": response.status}
+        except Exception as exc:
+            components[name] = {"status": "indisponible", "detail": type(exc).__name__}
+    return {"components": components,
+            "checked_at": datetime.utcnow().isoformat() + "Z"}
+
+
+@app.get("/monitoring/summary")
+def monitoring_metrics_summary():
+    """Query a small allowlist of real Prometheus series; never accept PromQL from clients."""
+    import urllib.request
+
+    base = os.getenv("PROMETHEUS_QUERY_URL", "http://prometheus:9090/api/v1/query")
+    expressions = {
+        "backend_target_up": 'up{job="vistara-backend"}',
+        "http_requests_total": "sum(vistara_http_requests_total)",
+        "http_5xx_total": 'sum(vistara_http_requests_total{status=~"5.."})',
+        "model_inferences_total": "sum(vistara_model_inferences_total)",
+        "rag_searches_total": "sum(vistara_rag_searches_total)",
+        "yolo_p95_seconds": 'histogram_quantile(0.95, sum by (le) (rate(vistara_model_inference_duration_seconds_bucket{model="yolo11"}[5m])))',
+    }
+    values = {}
+    failure = None
+    for name, expression in expressions.items():
+        request = urllib.request.Request(base + "?" + urlencode({"query": expression}))
+        try:
+            with urllib.request.urlopen(request, timeout=0.8) as response:
+                payload = json.loads(response.read())
+            rows = payload.get("data", {}).get("result", [])
+            values[name] = float(rows[0]["value"][1]) if rows else None
+        except Exception as exc:
+            values[name] = None
+            failure = type(exc).__name__
+    return {"status": "operationnel" if failure is None else "partiel" if any(
+        value is not None for value in values.values()) else "indisponible",
+        "values": values, "note": "Une valeur null signifie qu'aucune serie n'a ete collectee ou que Prometheus est inaccessible.",
+        "error_type": failure, "checked_at": datetime.utcnow().isoformat() + "Z"}
+
+
+@app.get("/mlops/registry")
+def mlflow_registry_snapshot():
+    """Read local MLflow registry metadata without opening its artifact files."""
+    path = Path(os.getenv("MLFLOW_DB_PATH", "/mlflow/mlflow.db"))
+    if not path.is_file():
+        return {"status": "non_configure", "experiments": [], "runs": [],
+                "models": [], "note": "Base SQLite MLflow non montee dans le backend."}
+    try:
+        connection = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=0.2)
+        connection.row_factory = sqlite3.Row
+        tables = {row[0] for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+        required = {"experiments", "runs", "registered_models", "model_versions",
+                    "registered_model_aliases"}
+        if not required.issubset(tables):
+            connection.close()
+            return {"status": "non_compatible", "experiments": [], "runs": [],
+                    "models": [], "note": "Schema MLflow non compatible avec cette vue."}
+        experiments = [dict(row) for row in connection.execute(
+            "SELECT experiment_id, name, lifecycle_stage FROM experiments ORDER BY experiment_id")]
+        run_rows = connection.execute(
+            "SELECT run_uuid, name, status, start_time, end_time, experiment_id "
+            "FROM runs WHERE lifecycle_stage='active' ORDER BY start_time DESC LIMIT 50").fetchall()
+        runs = []
+        for row in run_rows:
+            run = dict(row)
+            run_id = run["run_uuid"]
+            run["params"] = {item["key"]: ("[redacted]" if any(term in item["key"].lower()
+                              for term in ("secret", "password", "token", "credential"))
+                              else item["value"][:250])
+                             for item in connection.execute(
+                                 "SELECT key,value FROM params WHERE run_uuid=? LIMIT 50", (run_id,))}
+            run["metrics"] = {item["key"]: item["value"] for item in connection.execute(
+                "SELECT key,value FROM latest_metrics WHERE run_uuid=? LIMIT 50", (run_id,))}
+            runs.append(run)
+        models_out = []
+        for model in connection.execute("SELECT name FROM registered_models ORDER BY name"):
+            name = model["name"]
+            versions = [dict(row) for row in connection.execute(
+                "SELECT version,current_stage,status,run_id FROM model_versions "
+                "WHERE name=? ORDER BY CAST(version AS INTEGER) DESC", (name,))]
+            for version in versions:
+                version["alias"] = [row[0] for row in connection.execute(
+                    "SELECT alias FROM registered_model_aliases WHERE name=? AND version=?",
+                    (name, version["version"]))]
+            models_out.append({"name": name, "versions": versions})
+        connection.close()
+        return {"status": "operationnel", "experiments": experiments,
+                "runs": runs, "models": models_out,
+                "note": "Metadata locale en lecture seule; les artefacts de poids ne sont pas servis par cette API."}
+    except (sqlite3.Error, OSError) as exc:
+        return {"status": "erreur_lecture", "experiments": [], "runs": [],
+                "models": [], "note": type(exc).__name__}
+
+
+@app.get("/analytics/drift")
+def evidently_drift_snapshot():
+    """Expose aggregate Evidently artifacts only; no source inspection rows are returned."""
+    json_path = Path(os.getenv("EVIDENTLY_REPORT_JSON",
+                               "/reports/evidently/inspection-drift-2026-12-22.json"))
+    manifest_path = Path(os.getenv("EVIDENTLY_MANIFEST_JSON",
+                                   "/reports/evidently/inspection-drift-2026-12-22-manifest.json"))
+    if not json_path.is_file() or not manifest_path.is_file():
+        return {"status": "non_configure", "manifest": None, "metrics": [],
+                "note": "Rapport Evidently non monte dans le backend."}
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        report = json.loads(json_path.read_text(encoding="utf-8"))
+        return {"status": "rapport_historique", "manifest": manifest,
+                "metrics": report.get("metrics", []), "tests": report.get("tests", []),
+                "note": "Comparaison retrospective sur petites cohortes non verifiees; ce rapport ne mesure pas la precision du modele."}
+    except (OSError, json.JSONDecodeError) as exc:
+        return {"status": "erreur_lecture", "manifest": None, "metrics": [],
+                "note": type(exc).__name__}
+
+
 @app.get("/alerts")
 def list_alerts(status_filter: str | None = Query("open", alias="status"),
                 limit: int = Query(100, ge=1, le=500), db: Session = Depends(get_db)):
@@ -1066,6 +1585,7 @@ def acknowledge_alert(alert_id: int, technicien: str = Form(...), db: Session = 
 @app.post("/inspections/{insp_id}/validate")
 def validate(insp_id: int, technicien: str, comment: str | None = None,
              db: Session = Depends(get_db)):
+    validation_started = time.perf_counter()
     insp = db.get(models.Inspection, insp_id)
 
     if not insp:
@@ -1089,6 +1609,8 @@ def validate(insp_id: int, technicien: str, comment: str | None = None,
         review.reviewed_at = datetime.utcnow()
         report.validated_by = technicien
     db.commit()
+    _record_stage("technician_validation", "validated",
+                  time.perf_counter() - validation_started)
 
     return {
         "id": insp.id,
@@ -1102,7 +1624,7 @@ def transcrire_audio(audio: UploadFile = File(...)):
     path = None
     try:
         path = _save(audio, MAX_AUDIO_BYTES, voice.FORMATS_AUDIO)
-        result = voice.transcrire(path)
+        result = _transcrire_mesure(path)
         return {**result, "commande": voice_commands.extraire_commande(
             result.get("texte", "")).model_dump(),
             "note_confiance": "Les scores Whisper et les regles d'intention ne sont pas calibres."}
@@ -1131,6 +1653,8 @@ def exemples_commandes_vocales():
 @app.post("/documents", status_code=status.HTTP_201_CREATED)
 def importer_document(file: UploadFile = File(...), version: str | None = Form(None),
                       db: Session = Depends(get_db)):
+    ingestion_started = time.perf_counter()
+    ingestion_outcome = "error"
     payload = file.file.read(MAX_DOCUMENT_BYTES + 1)
     try:
         if len(payload) > MAX_DOCUMENT_BYTES:
@@ -1140,6 +1664,7 @@ def importer_document(file: UploadFile = File(...), version: str | None = Form(N
                details={"document_id": result["document_id"], "name": result["nom"],
                         "version": version})
         db.commit()
+        ingestion_outcome = "success"
         return result
     except rag.DocumentInvalide as exc:
         db.rollback()
@@ -1150,6 +1675,8 @@ def importer_document(file: UploadFile = File(...), version: str | None = Form(N
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     finally:
         file.file.close()
+        _record_stage("document_ingestion", ingestion_outcome,
+                      time.perf_counter() - ingestion_started)
 
 
 @app.get("/documents")
@@ -1185,7 +1712,7 @@ def desactiver_document(document_id: int, db: Session = Depends(get_db)):
 @app.post("/documents/search")
 def rechercher_documents(request: DocumentSearchRequest, db: Session = Depends(get_db)):
     try:
-        return rag.rechercher(db, request.query, request.top_k)
+        return _rechercher_rag_mesure(db, request.query, request.top_k)
     except EmbeddingIndisponible as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
@@ -1201,11 +1728,14 @@ def assistant_inspection(insp_id: int, request: AssistantRequest,
     if not insp:
         raise HTTPException(status_code=404, detail="Inspection introuvable")
     data = insp.detections or {}
+    inspection_context = db.query(models.InspectionContext).filter_by(
+        inspection_id=insp.id).first()
+    description = (inspection_context.details or {}).get("description") if inspection_context else None
     question = request.question.strip()
     query = " ".join(filter(None, [decision.construire_requete(
-        data, insp.transcript, data.get("fusion")), question]))
+        data, insp.transcript, data.get("fusion"), description), question]))
     try:
-        retrieval = rag.rechercher(db, query, request.top_k)
+        retrieval = _rechercher_rag_mesure(db, query, request.top_k)
     except EmbeddingIndisponible as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     sources = retrieval.get("sources", [])
@@ -1216,6 +1746,8 @@ def assistant_inspection(insp_id: int, request: AssistantRequest,
                                      "decision": data.get("decision"),
                                      "transcription": insp.transcript},
                 "sources": [], "technician_review_required": True}
+    generation_started = time.perf_counter()
+    generation_outcome = "error"
     try:
         import urllib.request
         ollama_url = _ollama_base_url()
@@ -1226,25 +1758,42 @@ def assistant_inspection(insp_id: int, request: AssistantRequest,
         if not model:
             raise HTTPException(status_code=503,
                                 detail="Ollama répond, mais aucun modèle local n’est installé. Aucun téléchargement n’a été lancé.")
-        context = [{"ref": f"D{n}", "document": s.get("document"), "page": s.get("page"),
+        context = [{"ref": f"D{n}", "document": s.get("document"),
+                    "document_version": s.get("version"),
+                    "source_status": s.get("source_status"),
+                    "chunk_id": s.get("chunk_id"), "page": s.get("page"),
                     "section": s.get("section"), "passage": s.get("passage")}
                    for n, s in enumerate(sources, 1)]
-        inspection_facts = {"detector_output": data.get("results") or {
-                                "is_anomaly": data.get("is_anomaly"),
-                                "image_score": data.get("image_score"),
-                                "threshold": data.get("threshold")},
-                            "voice_transcript": insp.transcript,
-                            "fusion": data.get("fusion"), "decision": data.get("decision"),
-                            "conflict": insp.conflict_flag}
-        prompt = ("Tu aides un technicien en inspection industrielle. Réponds en français. "
-                  "Sépare faits de l'inspection et informations documentaires. Utilise uniquement "
-                  "les passages fournis pour toute consigne ou procédure; cite chaque affirmation "
-                  "documentaire avec [D1] etc. Si les passages ne répondent pas, dis-le. N'invente "
-                  "pas de références ni de consignes. Les scores IA ne sont pas une gravité. "
-                  "Une contradiction doit rester signalée et toute décision doit être validée par "
-                  "un technicien.\nQUESTION:\n" + question + "\nFAITS_INSPECTION:\n" +
-                  json.dumps(inspection_facts, ensure_ascii=False) + "\nPASSAGES_DOCUMENTAIRES:\n" +
-                  json.dumps(context, ensure_ascii=False))
+        inspection_facts = {
+            "I1": {"type": "sorties_modele", "value": data.get("results") or {
+                "is_anomaly": data.get("is_anomaly"), "image_score": data.get("image_score"),
+                "threshold": data.get("threshold")}},
+            "I2": {"type": "transcription", "value": insp.transcript},
+            "I6": {"type": "description_operateur", "value": description},
+            "I3": {"type": "fusion", "value": data.get("fusion")},
+            "I4": {"type": "decision", "value": data.get("decision")},
+            "I5": {"type": "conflit_multimodal", "value": insp.conflict_flag},
+        }
+        inspection_fact_refs = {ref for ref, item in inspection_facts.items()
+                                if item.get("value") not in (None, "", {}, [])}
+        non_normative = any(s.get("source_status") == "guide_interne_non_normatif"
+                            for s in sources)
+        prompt = ("Tu aides un technicien en inspection. Réponds en français et reste dans la "
+                  "question. Chaque phrase factuelle doit porter au moins une citation en fin de "
+                  "phrase. Cite les passages documentaires uniquement avec leurs références [D1], "
+                  "[D2], etc. Cite les faits précis de l’inspection avec [I1] à [I5] selon le "
+                  "contexte fourni. N’utilise jamais une référence absente du contexte. Tout seuil, "
+                  "procédure ou fait documentaire doit être appuyé par un passage D. Les guides "
+                  "internes non normatifs sont des notes de contexte, jamais des procédures "
+                  "officielles ni des critères d’acceptation. Signale quand les sources ne suffisent "
+                  "pas; n’invente ni seuil ni référence. Un score IA n’est pas une gravité et toute "
+                  "décision reste à valider par un technicien.\nQUESTION:\n" + question +
+                  "\nFAITS_INSPECTION (références I):\n" +
+                  json.dumps(inspection_facts, ensure_ascii=False) +
+                  "\nPASSAGES_DOCUMENTAIRES (références D):\n" +
+                  json.dumps(context, ensure_ascii=False) +
+                  ("\nAVERTISSEMENT: un passage est un guide interne non normatif.\n"
+                   if non_normative else ""))
         body = json.dumps({"model": model, "prompt": prompt, "stream": False}).encode("utf-8")
         req = urllib.request.Request(ollama_url + "/api/generate", data=body,
                                      headers={"Content-Type": "application/json"})
@@ -1252,24 +1801,32 @@ def assistant_inspection(insp_id: int, request: AssistantRequest,
         with urllib.request.urlopen(req, timeout=120) as response:
             generated = json.loads(response.read())
         latency = round((time.perf_counter() - started) * 1000, 2)
+        generation_outcome = "success"
     except HTTPException:
         raise
     except Exception as exc:
         logger.exception("Ollama indisponible pour inspection %s", insp_id)
         raise HTTPException(status_code=503,
                             detail="Le modèle Ollama local est indisponible; la recherche documentaire reste consultable.") from exc
+    finally:
+        _record_stage("local_generation", generation_outcome,
+                      time.perf_counter() - generation_started)
     _event(db, _current_correlation_id(), "assistant_generation", insp.id, latency,
            {"model": model, "source_count": len(sources)})
     db.commit()
     answer = generated.get("response", "").strip()
-    allowed_refs = {f"D{n}" for n in range(1, len(sources) + 1)}
-    cited_refs = set(re.findall(r"\[(D\d+)\]", answer))
-    if not answer or not cited_refs or not cited_refs.issubset(allowed_refs):
+    citation_started = time.perf_counter()
+    citations_valid, citation_reason = rag.valider_citations(
+        answer, sources, inspection_fact_refs
+    )
+    _record_stage("citation_validation", "success" if citations_valid else "rejected",
+                  time.perf_counter() - citation_started)
+    if not citations_valid:
         _event(db, _current_correlation_id(), "assistant_output_rejected", insp.id,
-               details={"reason": "citation_validation_failed", "model": model})
+               details={"reason": citation_reason, "model": model})
         db.commit()
         return {"status": "citation_validation_failed", "answer": None,
-                "message": "La sortie Ollama est vide ou cite une référence absente des passages retrouvés; aucune réponse n'est présentée comme documentée.",
+                "message": "Une phrase est sans citation valide, non ancrée dans un passage cité ou cite une référence inconnue; aucune réponse n'est présentée comme documentée.",
                 "model": model, "sources": [{"ref": f"D{n}", **s}
                                               for n, s in enumerate(sources, 1)],
                 "technician_review_required": True}
@@ -1434,6 +1991,13 @@ def lister_ordres(insp_id: int, db: Session = Depends(get_db)):
 @app.websocket("/ws/live")
 async def live_inspection(websocket: WebSocket, db: Session = Depends(get_db)):
     """WebSocket binaire JPEG : un frame en vol par client, une inférence globale."""
+    host = websocket.headers.get("host", "")
+    origin = websocket.headers.get("origin", "")
+    websocket_origin_scheme = "https" if websocket.url.scheme == "wss" else "http"
+    if (not _local_host(host) or not origin
+            or not _origin_matches(origin, host, websocket_origin_scheme)):
+        await websocket.close(code=4403, reason="Origine locale requise")
+        return
     await websocket.accept()
     session_id = str(uuid.uuid4())
     try:

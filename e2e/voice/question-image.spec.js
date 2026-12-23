@@ -11,7 +11,7 @@ test.skip(!usableWav, 'Fournir VISTARA_QUESTION_WAV avec une vraie voix disant �
 test.skip(!fs.existsSync(imagePath), 'Image locale de référence manquante.');
 
 test('question sur fissures depuis un micro virtuel: transcription, intention, réponse et zones', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/app');
   await page.locator('[data-action="navigate-new"]').click();
   await page.locator('#new-image').setInputFiles(imagePath);
   await page.locator('#new-piece').selectOption('surface_acier');

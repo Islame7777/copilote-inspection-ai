@@ -1,5 +1,13 @@
 # MLOps et reproductibilite
 
+## État final vérifié — 22 décembre 2026
+
+Les paragraphes historiques ci-dessous décrivent un audit antérieur. Depuis, le profil Compose `mlops` a été construit et testé localement. DVC utilise `.dvc/config` avec le remote local `.dvc/storage/`; les données YOLO, Common Voice, modèles ONNX/PatchCore et rapports d’évaluation ont des pointeurs DVC. `dvc status -c` confirme leur synchronisation. Les stages YOLO et Evidently sont définis dans `dvc.yaml` et ont réussi via `dvc repro`; le rapport PatchCore est suivi mais son stage reste à ajouter.
+
+MLflow local est stocké dans `.mlflow/mlflow.db`. L’expérience de registre conserve les manifestes et métriques YOLO; v2 a été promue après vérification des métriques requises, puis l’alias `champion` a été restauré à v1. Ce changement de version réutilise les poids existants et ne représente pas un entraînement.
+
+Evidently 0.7.23 a produit un rapport exploratoire sur 4 inspections historiques de référence et 18 courantes, sans labels de vérité terrain. Prometheus cible le backend et collecte les compteurs HTTP. Le code expose aussi les compteurs de modèle, de pipeline et de voix; aucune série IA n’était observée en service. Grafana dispose de deux dashboards provisionnés. La synthèse et les commandes détaillées figurent dans [`RAPPORT_FINAL_CONFORMITE.md`](RAPPORT_FINAL_CONFORMITE.md).
+
 ## Mesures disponibles
 
 `GET /metrics` publie des compteurs et temps cumules HTTP au format Prometheus. Les labels utilisent le chemin de route FastAPI, et non les identifiants de dossier, pour garder une cardinalite bornee. Ces mesures sont en memoire du processus: elles repartent a zero au redemarrage. Les temps de pipeline d'inspection eux-memes sont aussi persistés dans `inspections.detections.telemetry` et exposes par Analytics/CSV.

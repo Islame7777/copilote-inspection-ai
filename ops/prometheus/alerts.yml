@@ -1,0 +1,63 @@
+groups:
+  - name: vistara-technical-health
+    interval: 15s
+    rules:
+      - alert: VistaraBackendDown
+        expr: up{job="vistara-backend"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: backend
+        annotations:
+          summary: "Vistara backend is unreachable by Prometheus"
+          description: "The backend scrape has failed for at least four scrape intervals."
+
+      - alert: VistaraPostgreSQLUnavailable
+        expr: vistara_dependency_up{dependency="postgresql"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: postgresql
+        annotations:
+          summary: "Vistara cannot reach PostgreSQL"
+          description: "The API's bounded SELECT 1 health probe has failed for at least one minute."
+
+      - alert: VistaraRedisUnavailable
+        expr: vistara_dependency_up{dependency="redis"} == 0
+        for: 1m
+        labels:
+          severity: warning
+          service: redis
+        annotations:
+          summary: "Vistara cannot reach Redis"
+          description: "The API's bounded Redis PING has failed for at least one minute."
+
+      - alert: VistaraHTTP5xxErrors
+        expr: sum(increase(vistara_http_requests_total{status=~"5.."}[5m])) > 0
+        for: 2m
+        labels:
+          severity: warning
+          service: backend
+        annotations:
+          summary: "Vistara returned an HTTP 5xx response"
+          description: "At least one server error occurred in the rolling five-minute window."
+
+      - alert: VistaraModelInferenceErrors
+        expr: sum(increase(vistara_model_inferences_total{outcome="error"}[5m])) > 0
+        for: 2m
+        labels:
+          severity: warning
+          service: inference
+        annotations:
+          summary: "A vision model inference failed"
+          description: "At least one YOLO or PatchCore inference error occurred in the rolling five-minute window."
+
+      - alert: VistaraRAGUnavailable
+        expr: sum(increase(vistara_rag_searches_total{outcome="error"}[5m])) > 0
+        for: 2m
+        labels:
+          severity: warning
+          service: rag
+        annotations:
+          summary: "RAG retrieval failed"
+          description: "At least one retrieval failed in the rolling five-minute window."

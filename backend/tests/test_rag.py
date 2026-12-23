@@ -54,7 +54,38 @@ def test_recherche_semantique_retourne_citation_exacte(db, monkeypatch):
     assert resultat["sources"][0]["page"] is None
     assert resultat["sources"][0]["section"] == "Assemblage"
     assert resultat["sources"][0]["passage"] == "Inspecter la bride."
+    assert resultat["sources"][0]["source_status"] == "document_importe_non_verifie"
+    assert resultat["proposition"]["sources"][0]["chunk_id"] == resultat["sources"][0]["chunk_id"]
     assert resultat["proposition"]["sources"][0]["passage"] == resultat["sources"][0]["passage"]
+
+
+def test_recherche_marque_guide_interne_comme_non_normatif(db, monkeypatch):
+    monkeypatch.setattr(rag.embeddings, "encoder", lambda texts: [[1.0, 0.0] for _ in texts])
+    rag.importer(db, "Guide_RAG_detection_defauts_acier.md",
+                 b"# Defauts acier\n\nInspection des defauts de surface.",
+                 version="guide_rag_non_normatif_non_procedure_2026-12-22")
+    db.commit()
+
+    result = rag.rechercher(db, "défauts de surface acier")
+
+    assert result["sources"][0]["source_status"] == "guide_interne_non_normatif"
+    assert result["proposition"]["sources"][0]["source_status"] == "guide_interne_non_normatif"
+
+
+@pytest.mark.parametrize("answer,expected,reason", [
+    ("Le guide couvre l’acier. [D1]", True, "valid_citations"),
+    ("Le guide couvre l’acier. [D2]", False, "unknown_citation"),
+    ("Le guide couvre l’acier. [D1]\nLe couple vaut 80 Nm.", False,
+     "sentence_without_citation"),
+    ("La vitesse vaut 80 m/min. [D1]", False, "citation_without_lexical_anchor"),
+    ("La détection a relevé une rayure. [I1]", True, "valid_citations"),
+])
+def test_citations_exigent_source_connue_par_phrase_et_ancrage(answer, expected, reason):
+    valid, actual_reason = rag.valider_citations(
+        answer, [{"passage": "Le guide couvre l’acier et les défauts de surface."}], {"I1"}
+    )
+    assert valid is expected
+    assert actual_reason == reason
 
 
 def test_recherche_sans_resultat_est_signalee(db, monkeypatch):
@@ -64,6 +95,18 @@ def test_recherche_sans_resultat_est_signalee(db, monkeypatch):
     monkeypatch.setattr(rag.embeddings, "encoder", lambda texts: [[0.0, 1.0] for _ in texts])
 
     resultat = rag.rechercher(db, "sujet sans rapport")
+    assert resultat["statut"] == "aucune_source_pertinente"
+    assert resultat["sources"] == []
+    assert resultat["proposition"] is None
+
+
+def test_recherche_refuse_score_semantique_sans_ancre_textuelle(db, monkeypatch):
+    monkeypatch.setattr(rag.embeddings, "encoder", lambda texts: [[1.0, 0.0] for _ in texts])
+    rag.importer(db, "procedure.txt", b"La machine doit etre surveillee.")
+    db.commit()
+
+    resultat = rag.rechercher(db, "Quelle vitesse pour cette presse hydraulique ?")
+
     assert resultat["statut"] == "aucune_source_pertinente"
     assert resultat["sources"] == []
     assert resultat["proposition"] is None
@@ -107,6 +150,18 @@ def test_pdf_page_et_section_sont_conservees(monkeypatch):
     chunks = rag._extraire("procedure.pdf", b"%PDF mock")
     assert chunks[0]["page"] == 1
     assert chunks[0]["section"] == "Inspection"
+
+
+def test_pdf_sections_numerotees_sont_conservees(monkeypatch):
+    class FakeReader:
+        is_encrypted = False
+        pages = [SimpleNamespace(extract_text=lambda: "1. Référence scientifique\nSource primaire locale.")]
+
+    monkeypatch.setitem(__import__("sys").modules, "pypdf",
+                        SimpleNamespace(PdfReader=lambda *a, **k: FakeReader()))
+    chunks = rag._extraire("guide.pdf", b"%PDF mock")
+    assert chunks[0]["page"] == 1
+    assert chunks[0]["section"] == "Référence scientifique"
 
 
 def test_docx_extrait_le_texte_sans_dependance_externe():

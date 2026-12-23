@@ -24,7 +24,7 @@ test('l’éditeur corrige une inspection réelle et met la correction en file',
       : dialog.message().toLowerCase().includes('classe') ? 'crazing' : 'patches';
     await dialog.accept(answer);
   });
-  await page.goto('/');
+  await page.goto('/app');
   await page.screenshot({ path: 'docs/screenshots/dashboard.png', fullPage: true });
   await page.locator('[data-page="history"]').first().click();
   const row = page.locator('tr').filter({ hasText: `#${created.id}` });

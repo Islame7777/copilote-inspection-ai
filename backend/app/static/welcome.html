@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#3A1F3D">
+  <meta name="description" content="Vistara Industria, copilote d’inspection industrielle multimodal avec analyse visuelle, voix et sources documentaires.">
+  <title>Vistara Industria · Copilote d’inspection</title>
+  <link rel="icon" type="image/svg+xml" href="/static/vistara-icon.svg">
+  <link rel="stylesheet" href="/static/landing.css">
+</head>
+<body>
+  <header class="landing-nav">
+    <a class="landing-brand" href="/" aria-label="Vistara Industria, accueil">
+      <img src="/static/vistara-sidebar.svg" alt="Vistara Industria">
+    </a>
+    <a class="landing-nav-link" href="/app">Accéder au copilote <span aria-hidden="true">↗</span></a>
+  </header>
+  <main>
+    <section class="landing-phase sunset" data-phase="sunset">
+      <div class="phase-glow glow-sunset" aria-hidden="true"></div>
+      <div class="landing-copy reveal">
+        <p class="eyebrow">AN INTELLIGENT INDUSTRIAL INSPECTION COPILOT</p>
+        <h1>L’industrie observe.<br><em>Vistara éclaire.</em></h1>
+        <p class="landing-lede">Un copilote d’inspection qui rassemble l’image, la voix du technicien et les connaissances documentées pour préparer une décision vérifiable.</p>
+        <a class="landing-cta" href="/app">Accéder au copilote <span aria-hidden="true">→</span></a>
+        <p class="landing-note">Analyse assistée · Sources visibles · Validation humaine</p>
+      </div>
+      <div class="sunset-art" aria-hidden="true"><div class="sunset-orbit orbit-a"></div><div class="sunset-orbit orbit-b"></div><div class="sunset-sun"></div><div class="horizon-line"></div><div class="plant plant-one"></div><div class="plant plant-two"></div><div class="plant plant-three"></div><span class="art-label">OBSERVE / CONTEXTUALISE / TRACE</span></div>
+      <span class="scroll-cue">Défiler pour découvrir <b>↓</b></span>
+    </section>
+    <section class="landing-phase twilight" data-phase="twilight">
+      <div class="phase-glow glow-twilight" aria-hidden="true"></div>
+      <div class="landing-copy reveal">
+        <p class="eyebrow">UNE INSPECTION, PLUSIEURS SOURCES</p>
+        <h2>Voir le signal.<br><em>Comprendre le contexte.</em></h2>
+        <p class="landing-lede">YOLO11 et PatchCore examinent les images compatibles. Faster‑Whisper transcrit les observations lorsque le modèle local est disponible. Le RAG retrouve des extraits avec leur provenance.</p>
+      </div>
+      <div class="signal-flow reveal" aria-label="Flux de données multimodal">
+        <article><span class="flow-index">01</span><span class="flow-icon">◈</span><h3>Computer vision</h3><p>Détections et scores bruts, reliés à l’image inspectée.</p></article>
+        <i aria-hidden="true">→</i>
+        <article><span class="flow-index">02</span><span class="flow-icon">⌁</span><h3>Observation vocale</h3><p>Transcription locale et intentions, avec leurs limites.</p></article>
+        <i aria-hidden="true">→</i>
+        <article><span class="flow-index">03</span><span class="flow-icon">▤</span><h3>Connaissances</h3><p>Passages documentaires cités; aucune procédure sans source.</p></article>
+      </div>
+      <p class="phase-caption">Les signaux restent distincts jusqu’à leur rapprochement dans le dossier d’inspection.</p>
+    </section>
+    <section class="landing-phase industrial-night" data-phase="night">
+      <div class="phase-glow glow-night" aria-hidden="true"></div>
+      <div class="night-grid" aria-hidden="true"></div>
+      <div class="landing-copy reveal">
+        <p class="eyebrow">DE L’ANALYSE À LA TRAÇABILITÉ</p>
+        <h2>Une aide à l’inspection.<br><em>Une décision reste humaine.</em></h2>
+        <p class="landing-lede">Chaque dossier relie observations, résultats disponibles, rapports et revue technicien. Les services absents sont signalés; aucun indicateur fictif ne complète le tableau.</p>
+        <a class="landing-cta" href="/app">Ouvrir Vistara Industria <span aria-hidden="true">→</span></a>
+      </div>
+      <div class="night-console reveal" aria-hidden="true"><span class="console-dot"></span><span class="console-line short"></span><span class="console-line"></span><span class="console-line medium"></span><span class="console-divider"></span><span class="console-chip">SOURCE · MODEL · REVIEW</span></div>
+      <footer class="landing-footer"><span>VISTARA INDUSTRIA</span><span>Prototype local de recherche · validation humaine requise</span></footer>
+    </section>
+  </main>
+  <script src="/static/landing.js" defer></script>
+</body>
+</html>

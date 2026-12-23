@@ -1,0 +1,102 @@
+{
+  "uid": "vistara-ai",
+  "title": "Vistara Industria — IA, RAG et ressources",
+  "tags": ["vistara", "ia", "mlops", "rag"],
+  "timezone": "browser",
+  "schemaVersion": 41,
+  "version": 2,
+  "refresh": "15s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1, "title": "YOLO inference latency — P50 / P95 / P99", "type": "timeseries",
+      "description": "Bucket-derived quantiles from successful and failed YOLO11 observations. Values are process-local since backend restart.",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum by (le) (rate(vistara_model_inference_duration_seconds_bucket{model=\"yolo11\"}[5m])))", "legendFormat": "P50", "refId": "A" },
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(vistara_model_inference_duration_seconds_bucket{model=\"yolo11\"}[5m])))", "legendFormat": "P95", "refId": "B" },
+        { "expr": "histogram_quantile(0.99, sum by (le) (rate(vistara_model_inference_duration_seconds_bucket{model=\"yolo11\"}[5m])))", "legendFormat": "P99", "refId": "C" }
+      ]
+    },
+    {
+      "id": 2, "title": "YOLO inferences / minute", "type": "timeseries",
+      "description": "Inference calls by bounded outcome and model version.",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "cpm" }, "overrides": [] },
+      "targets": [{ "expr": "sum by (outcome, model_version) (rate(vistara_model_inferences_total{model=\"yolo11\"}[5m])) * 60", "legendFormat": "{{outcome}} {{model_version}}", "refId": "A" }]
+    },
+    {
+      "id": 3, "title": "YOLO detections / minute", "type": "timeseries",
+      "description": "Count of returned defect detections; zero detections still count as a successful inference.",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 8 },
+      "fieldConfig": { "defaults": { "unit": "cpm" }, "overrides": [] },
+      "targets": [{ "expr": "sum by (model_version) (rate(vistara_yolo_detections_total[5m])) * 60", "legendFormat": "{{model_version}}", "refId": "A" }]
+    },
+    {
+      "id": 4, "title": "Vision model errors / 5 min", "type": "stat",
+      "description": "YOLO and PatchCore inference failures in the rolling five-minute interval.",
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 8 },
+      "targets": [{ "expr": "sum(increase(vistara_model_inferences_total{outcome=\"error\"}[5m]))", "refId": "A" }]
+    },
+    {
+      "id": 5, "title": "PatchCore inference latency — P95", "type": "timeseries",
+      "description": "Only emitted after a real PatchCore analysis; no YOLO operation is labelled as PatchCore.",
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 8 },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [{ "expr": "histogram_quantile(0.95, sum by (le, model_version) (rate(vistara_model_inference_duration_seconds_bucket{model=\"patchcore\"}[5m])))", "legendFormat": "{{model_version}}", "refId": "A" }]
+    },
+    {
+      "id": 6, "title": "PatchCore anomaly score — P95", "type": "timeseries",
+      "description": "Distribution of actual image_score outputs. This is a raw model score, not probability or severity.",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 16 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "targets": [{ "expr": "histogram_quantile(0.95, sum by (le, model_version) (rate(vistara_patchcore_anomaly_score_bucket[5m])))", "legendFormat": "{{model_version}}", "refId": "A" }]
+    },
+    {
+      "id": 7, "title": "RAG retrieval latency — P95", "type": "timeseries",
+      "description": "Retrieval-only latency; local LLM generation is reported as its own pipeline stage.",
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 16 },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [{ "expr": "histogram_quantile(0.95, sum by (le, outcome) (rate(vistara_rag_search_duration_seconds_bucket[5m])))", "legendFormat": "{{outcome}}", "refId": "A" }]
+    },
+    {
+      "id": 8, "title": "Whisper transcription latency — P95", "type": "timeseries",
+      "description": "Actual Faster-Whisper calls, grouped by bounded result status.",
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 16 },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [{ "expr": "histogram_quantile(0.95, sum by (le, outcome) (rate(vistara_transcription_duration_seconds_bucket[5m])))", "legendFormat": "{{outcome}}", "refId": "A" }]
+    },
+    {
+      "id": 9, "title": "Multimodal pipeline stage latency — P95", "type": "timeseries",
+      "description": "Image validation, model inference, Whisper, fusion, RAG, generation, report draft and technician validation when each actually runs.",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 24 },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [{ "expr": "histogram_quantile(0.95, sum by (le, stage) (rate(vistara_pipeline_stage_duration_seconds_bucket[5m])))", "legendFormat": "{{stage}}", "refId": "A" }]
+    },
+    {
+      "id": 10, "title": "PostgreSQL / Redis reachability", "type": "stat",
+      "description": "Bounded SELECT 1 and Redis PING probes. 1 means reachable, 0 means unavailable.",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 24 },
+      "fieldConfig": { "defaults": { "mappings": [{ "type": "value", "options": { "0": { "text": "Down", "color": "red" }, "1": { "text": "Up", "color": "green" } } }] }, "overrides": [] },
+      "targets": [{ "expr": "vistara_dependency_up", "legendFormat": "{{dependency}}", "refId": "A" }]
+    },
+    {
+      "id": 11, "title": "Backend container CPU and memory", "type": "timeseries",
+      "description": "Linux cgroup v2 metrics for the backend container. Docker Desktop Linux VM/container metrics only; not Windows host CPU or RAM.",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 32 },
+      "fieldConfig": { "defaults": { "unit": "percent" }, "overrides": [] },
+      "targets": [
+        { "expr": "rate(vistara_container_cpu_usage_seconds_total[5m]) * 100", "legendFormat": "CPU (% of one core)", "refId": "A" },
+        { "expr": "100 * vistara_container_memory_bytes / clamp_min(vistara_container_memory_limit_bytes, 1)", "legendFormat": "Memory / container limit", "refId": "B" }
+      ]
+    },
+    {
+      "id": 12, "title": "Backend process memory", "type": "timeseries",
+      "description": "Container memory bytes as exposed by the Linux cgroup; no Windows host memory estimate is inferred.",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 32 },
+      "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] },
+      "targets": [{ "expr": "vistara_container_memory_bytes", "legendFormat": "backend container", "refId": "A" }]
+    }
+  ]
+}

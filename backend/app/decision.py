@@ -2,7 +2,8 @@
 
 
 def construire_requete(detections: dict, transcription: str | None,
-                       fusion: dict | None) -> str:
+                       fusion: dict | None,
+                       observation_textuelle: str | None = None) -> str:
     termes = []
     resultats = detections.get("results") or {}
     for item in resultats.get("defauts", []):
@@ -16,12 +17,15 @@ def construire_requete(detections: dict, transcription: str | None,
     termes.extend(str(value) for value in declaration.get("positions", []))
     if transcription and transcription.strip():
         termes.append(transcription.strip())
+    if observation_textuelle and observation_textuelle.strip():
+        termes.append(observation_textuelle.strip())
     return " ".join(dict.fromkeys(termes))
 
 
 def analyser(detections: dict | None, transcription: str | None = None,
              fusion: dict | None = None, voice: dict | None = None,
-             rag: dict | None = None, equipment_name: str | None = None) -> dict:
+             rag: dict | None = None, equipment_name: str | None = None,
+             observation_textuelle: str | None = None) -> dict:
     detections = detections or {}
     voice = voice or detections.get("voice") or {}
     fusion = fusion or detections.get("fusion")
@@ -74,8 +78,11 @@ def analyser(detections: dict | None, transcription: str | None = None,
         visual_uncertainty = []
 
     text = (transcription or "").strip()
+    observation = (observation_textuelle or "").strip()
     if text:
         modalities.append("voix")
+    if observation:
+        modalities.append("description_operateur")
     if fusion and fusion.get("statut"):
         modalities.append("fusion")
     if rag.get("sources"):
@@ -99,7 +106,7 @@ def analyser(detections: dict | None, transcription: str | None = None,
     missing = []
     if visual_anomaly is None:
         missing.append("résultat visuel exploitable")
-    if not text:
+    if not text and not observation:
         missing.append("observation vocale exploitable")
     if not equipment_name:
         missing.append("identifiant ou nom de l'équipement")

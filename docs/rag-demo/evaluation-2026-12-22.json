@@ -1,0 +1,502 @@
+{
+  "evaluated_at_utc": "2026-12-22T01:57:17.398483+00:00",
+  "dataset": "existing local OSHA demo corpus; no synthetic documents",
+  "questions": 20,
+  "recall_at_3": 1.0,
+  "expected_source_top1": 0.95,
+  "mean_reciprocal_rank": 0.975,
+  "top1_passage_contains_predeclared_fact": 0.65,
+  "valid_top1_citation": 1.0,
+  "rows": [
+    {
+      "question": "Quels dangers la règle OSHA 1910.212 cite-t-elle ?",
+      "expected_document": "osha-1910-212-machine-guarding.md",
+      "status": "sources_trouvees",
+      "retrieved_documents": [
+        "osha-1910-212-machine-guarding.md",
+        "osha-1910-212-machine-guarding.md",
+        "osha-1910-147-hazardous-energy.md"
+      ],
+      "expected_rank": 1,
+      "top1_score": 0.7043,
+      "expected_fact_in_top1_passage": true,
+      "query_content_terms": [
+        "1910",
+        "212",
+        "dangers",
+        "osha",
+        "regle"
+      ],
+      "top1_exact_term_overlap": [
+        "1910",
+        "212",
+        "dangers",
+        "osha"
+      ],
+      "citation_has_document_and_chunk": true
+    },
+    {
+      "question": "Que protège la règle OSHA 1910.212 ?",
+      "expected_document": "osha-1910-212-machine-guarding.md",
+      "status": "sources_trouvees",
+      "retrieved_documents": [
+        "osha-1910-212-machine-guarding.md",
+        "osha-1910-147-hazardous-energy.md",
+        "osha-1910-212-machine-guarding.md"
+      ],
+      "expected_rank": 1,
+      "top1_score": 0.7973,
+      "expected_fact_in_top1_passage": false,
+      "query_content_terms": [
+        "1910",
+        "212",
+        "osha",
+        "protege",
+        "regle"
+      ],
+      "top1_exact_term_overlap": [
+        "1910",
+        "212",
+        "osha",
+        "regle"
+      ],
+      "citation_has_document_and_chunk": true
+    },
+    {
+      "question": "Les points de pincement sont-ils cités ?",
+      "expected_document": "osha-1910-212-machine-guarding.md",
+      "status": "sources_trouvees",
+      "retrieved_documents": [
+        "osha-1910-212-machine-guarding.md",
+        "osha-1910-212-machine-guarding.md"
+      ],
+      "expected_rank": 1,
+      "top1_score": 0.4293,
+      "expected_fact_in_top1_passage": true,
+      "query_content_terms": [
+        "cites",
+        "pincement",
+        "points"
+      ],
+      "top1_exact_term_overlap": [
+        "cites",
+        "pincement",
+        "points"
+      ],
+      "citation_has_document_and_chunk": true
+    },
+    {
+      "question": "Les parties tournantes sont-elles mentionnées ?",
+      "expected_document": "osha-1910-212-machine-guarding.md",
+      "status": "sources_trouvees",
+      "retrieved_documents": [
+        "osha-1910-212-machine-guarding.md",
+        "osha-1910-212-machine-guarding.md"
+      ],
+      "expected_rank": 1,
+      "top1_score": 0.293,
+      "expected_fact_in_top1_passage": true,
+      "query_content_terms": [
+        "mentionnees",
+        "parties",
+        "tournantes"
+      ],
+      "top1_exact_term_overlap": [
+        "parties",
+        "tournantes"
+      ],
+      "citation_has_document_and_chunk": true
+    },
+    {
+      "question": "Quels matériaux peuvent être projetés ?",
+      "expected_document": "osha-1910-212-machine-guarding.md",
+      "status": "sources_trouvees",
+      "retrieved_documents": [
+        "osha-1910-212-machine-guarding.md"
+      ],
+      "expected_rank": 1,
+      "top1_score": 0.2874,
+      "expected_fact_in_top1_passage": true,
+      "query_content_terms": [
+        "etre",
+        "materiaux",
+        "peuvent",
+        "projetes"
+      ],
+      "top1_exact_term_overlap": [
+        "etre",
+        "peuvent",
+        "projetes"
+      ],
+      "citation_has_document_and_chunk": true
+    },
+    {
+      "question": "Quelles méthodes générales sont citées pour protéger les machines ?",
+      "expected_document": "osha-1910-212-machine-guarding.md",
+      "status": "sources_trouvees",
+      "retrieved_documents": [
+        "osha-1910-212-machine-guarding.md",
+        "osha-1910-212-machine-guarding.md",
+        "osha-1910-147-hazardous-energy.md"
+      ],
+      "expected_rank": 1,
+      "top1_score": 0.7239,
+      "expected_fact_in_top1_passage": true,
+      "query_content_terms": [
+        "citees",
+        "generales",
+        "machines",
+        "methodes",
+        "proteger"
+      ],
+      "top1_exact_term_overlap": [
+        "generales",
+        "methodes"
+      ],
+      "citation_has_document_and_chunk": true
+    },
+    {
+      "question": "Comment un protecteur doit-il être fixé ?",
+      "expected_document": "osha-1910-212-machine-guarding.md",
+      "status": "sources_trouvees",
+      "retrieved_documents": [
+        "osha-1910-212-machine-guarding.md",
+        "osha-1910-212-machine-guarding.md"
+      ],
+      "expected_rank": 1,
+      "top1_score": 0.6736,
+      "expected_fact_in_top1_passage": false,
+      "query_content_terms": [
+        "etre",
+        "fixe",
+        "protecteur"
+      ],
+      "top1_exact_term_overlap": [
+        "protecteur"
+      ],
+      "citation_has_document_and_chunk": true
+    },
+    {
+      "question": "Un protecteur peut-il créer lui-même un risque ?",
+      "expected_document": "osha-1910-212-machine-guarding.md",
+      "status": "sources_trouvees",
+      "retrieved_documents": [
+        "osha-1910-212-machine-guarding.md",
+        "osha-1910-212-machine-guarding.md",
+        "osha-1910-147-hazardous-energy.md"
+      ],
+      "expected_rank": 1,
+      "top1_score": 0.5011,
+      "expected_fact_in_top1_passage": true,
+      "query_content_terms": [
+        "creer",
+        "meme",
+        "protecteur",
+        "risque"
+      ],
+      "top1_exact_term_overlap": [
+        "creer",
+        "meme",
+        "protecteur",
+        "risque"
+      ],
+      "citation_has_document_and_chunk": true
+    },
+    {
+      "question": "Qu'est-ce que le point d'opération ?",
+      "expected_document": "osha-1910-212-machine-guarding.md",
+      "status": "sources_trouvees",
+      "retrieved_documents": [
+        "osha-1910-212-machine-guarding.md",
+        "osha-1910-212-machine-guarding.md",
+        "osha-1910-212-machine-guarding.md"
+      ],
+      "expected_rank": 1,
+      "top1_score": 0.3652,
+      "expected_fact_in_top1_passage": false,
+      "query_content_terms": [
+        "operation",
+        "point"
+      ],
+      "top1_exact_term_overlap": [
+        "operation",
+        "point"
+      ],
+      "citation_has_document_and_chunk": true
+    },
+    {
+      "question": "Un outil spécial remplace-t-il un protecteur ?",
+      "expected_document": "osha-1910-212-machine-guarding.md",
+      "status": "sources_trouvees",
+      "retrieved_documents": [
+        "osha-1910-212-machine-guarding.md",
+        "osha-1910-212-machine-guarding.md"
+      ],
+      "expected_rank": 1,
+      "top1_score": 0.693,
+      "expected_fact_in_top1_passage": false,
+      "query_content_terms": [
+        "outil",
+        "protecteur",
+        "remplace",
+        "special"
+      ],
+      "top1_exact_term_overlap": [
+        "outil",
+        "protecteur"
+      ],
+      "citation_has_document_and_chunk": true
+    },
+    {
+      "question": "Quel est le but général de 1910.147 ?",
+      "expected_document": "osha-1910-147-hazardous-energy.md",
+      "status": "sources_trouvees",
+      "retrieved_documents": [
+        "osha-1910-147-hazardous-energy.md",
+        "osha-1910-212-machine-guarding.md",
+        "osha-1910-147-hazardous-energy.md"
+      ],
+      "expected_rank": 1,
+      "top1_score": 0.4537,
+      "expected_fact_in_top1_passage": false,
+      "query_content_terms": [
+        "147",
+        "1910",
+        "but",
+        "general"
+      ],
+      "top1_exact_term_overlap": [
+        "147",
+        "1910"
+      ],
+      "citation_has_document_and_chunk": true
+    },
+    {
+      "question": "Quel risque de redémarrage est couvert pendant la maintenance ?",
+      "expected_document": "osha-1910-147-hazardous-energy.md",
+      "status": "sources_trouvees",
+      "retrieved_documents": [
+        "osha-1910-147-hazardous-energy.md",
+        "osha-1910-147-hazardous-energy.md",
+        "osha-1910-212-machine-guarding.md"
+      ],
+      "expected_rank": 1,
+      "top1_score": 0.6469,
+      "expected_fact_in_top1_passage": false,
+      "query_content_terms": [
+        "couvert",
+        "maintenance",
+        "pendant",
+        "redemarrage",
+        "risque"
+      ],
+      "top1_exact_term_overlap": [
+        "maintenance",
+        "pendant",
+        "risque"
+      ],
+      "citation_has_document_and_chunk": true
+    },
+    {
+      "question": "L'énergie stockée est-elle prise en compte ?",
+      "expected_document": "osha-1910-147-hazardous-energy.md",
+      "status": "sources_trouvees",
+      "retrieved_documents": [
+        "osha-1910-147-hazardous-energy.md",
+        "osha-1910-147-hazardous-energy.md",
+        "osha-1910-147-hazardous-energy.md"
+      ],
+      "expected_rank": 1,
+      "top1_score": 0.5948,
+      "expected_fact_in_top1_passage": true,
+      "query_content_terms": [
+        "compte",
+        "energie",
+        "prise",
+        "stockee"
+      ],
+      "top1_exact_term_overlap": [
+        "energie",
+        "stockee"
+      ],
+      "citation_has_document_and_chunk": true
+    },
+    {
+      "question": "Les procédures sont-elles propres à l'équipement ?",
+      "expected_document": "osha-1910-147-hazardous-energy.md",
+      "status": "sources_trouvees",
+      "retrieved_documents": [
+        "osha-1910-147-hazardous-energy.md",
+        "osha-1910-212-machine-guarding.md"
+      ],
+      "expected_rank": 1,
+      "top1_score": 0.4551,
+      "expected_fact_in_top1_passage": true,
+      "query_content_terms": [
+        "equipement",
+        "procedures",
+        "propres"
+      ],
+      "top1_exact_term_overlap": [
+        "equipement",
+        "procedures",
+        "propres"
+      ],
+      "citation_has_document_and_chunk": true
+    },
+    {
+      "question": "Quelles étapes de contrôle de l'énergie sont mentionnées ?",
+      "expected_document": "osha-1910-147-hazardous-energy.md",
+      "status": "sources_trouvees",
+      "retrieved_documents": [
+        "osha-1910-147-hazardous-energy.md",
+        "osha-1910-147-hazardous-energy.md",
+        "osha-1910-147-hazardous-energy.md"
+      ],
+      "expected_rank": 1,
+      "top1_score": 0.662,
+      "expected_fact_in_top1_passage": true,
+      "query_content_terms": [
+        "controle",
+        "energie",
+        "etapes",
+        "mentionnees"
+      ],
+      "top1_exact_term_overlap": [
+        "controle",
+        "energie"
+      ],
+      "citation_has_document_and_chunk": true
+    },
+    {
+      "question": "Qui applique l'isolement pendant la maintenance ?",
+      "expected_document": "osha-1910-147-hazardous-energy.md",
+      "status": "sources_trouvees",
+      "retrieved_documents": [
+        "osha-1910-147-hazardous-energy.md",
+        "osha-1910-147-hazardous-energy.md"
+      ],
+      "expected_rank": 1,
+      "top1_score": 0.6272,
+      "expected_fact_in_top1_passage": true,
+      "query_content_terms": [
+        "applique",
+        "isolement",
+        "maintenance",
+        "pendant"
+      ],
+      "top1_exact_term_overlap": [
+        "applique",
+        "maintenance",
+        "pendant"
+      ],
+      "citation_has_document_and_chunk": true
+    },
+    {
+      "question": "Quand les employés concernés sont-ils avertis ?",
+      "expected_document": "osha-1910-147-hazardous-energy.md",
+      "status": "sources_trouvees",
+      "retrieved_documents": [
+        "osha-1910-147-hazardous-energy.md",
+        "osha-1910-147-hazardous-energy.md"
+      ],
+      "expected_rank": 1,
+      "top1_score": 0.6864,
+      "expected_fact_in_top1_passage": true,
+      "query_content_terms": [
+        "avertis",
+        "concernes",
+        "employes"
+      ],
+      "top1_exact_term_overlap": [
+        "concernes",
+        "employes"
+      ],
+      "citation_has_document_and_chunk": true
+    },
+    {
+      "question": "Que doit connaître l'employé autorisé avant l'arrêt ?",
+      "expected_document": "osha-1910-147-hazardous-energy.md",
+      "status": "sources_trouvees",
+      "retrieved_documents": [
+        "osha-1910-147-hazardous-energy.md",
+        "osha-1910-147-hazardous-energy.md",
+        "osha-1910-147-hazardous-energy.md"
+      ],
+      "expected_rank": 1,
+      "top1_score": 0.6613,
+      "expected_fact_in_top1_passage": true,
+      "query_content_terms": [
+        "arret",
+        "autorise",
+        "connaitre",
+        "employe"
+      ],
+      "top1_exact_term_overlap": [
+        "arret",
+        "autorise",
+        "connaitre",
+        "employe"
+      ],
+      "citation_has_document_and_chunk": true
+    },
+    {
+      "question": "La synthèse OSHA constitue-t-elle une procédure machine complète ?",
+      "expected_document": "osha-1910-147-hazardous-energy.md",
+      "status": "sources_trouvees",
+      "retrieved_documents": [
+        "osha-1910-212-machine-guarding.md",
+        "osha-1910-147-hazardous-energy.md",
+        "osha-1910-147-hazardous-energy.md"
+      ],
+      "expected_rank": 2,
+      "top1_score": 0.5969,
+      "expected_fact_in_top1_passage": false,
+      "query_content_terms": [
+        "complete",
+        "constitue",
+        "machine",
+        "osha",
+        "procedure",
+        "synthese",
+        "une"
+      ],
+      "top1_exact_term_overlap": [
+        "osha",
+        "synthese",
+        "une"
+      ],
+      "citation_has_document_and_chunk": true
+    },
+    {
+      "question": "La synthèse décrit-elle toutes les exceptions de la règle ?",
+      "expected_document": "osha-1910-147-hazardous-energy.md",
+      "status": "sources_trouvees",
+      "retrieved_documents": [
+        "osha-1910-147-hazardous-energy.md",
+        "osha-1910-147-hazardous-energy.md"
+      ],
+      "expected_rank": 1,
+      "top1_score": 0.4349,
+      "expected_fact_in_top1_passage": true,
+      "query_content_terms": [
+        "decrit",
+        "exceptions",
+        "regle",
+        "synthese",
+        "toutes"
+      ],
+      "top1_exact_term_overlap": [
+        "exceptions",
+        "regle",
+        "synthese"
+      ],
+      "citation_has_document_and_chunk": true
+    }
+  ],
+  "limitations": [
+    "The 20 queries are hand-written from two demo summaries.",
+    "Keyword support is a transparent proxy, not semantic faithfulness.",
+    "No generative answer or reranker is present in the current retrieval path."
+  ]
+}

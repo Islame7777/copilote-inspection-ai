@@ -1,6 +1,9 @@
-# Optional tooling; kept out of the production/runtime requirements.
-prefect
-pandera
-evidently
-dvc
-mlflow
+# Local-only engineering tools; installed in the separate `mlops` image.
+pandas>=2.0,<3
+pandera[pandas]>=0.24,<0.30
+onnxruntime>=1.17,<2
+opencv-python-headless>=4.8,<5
+mlflow>=2.10,<4
+dvc>=3.50,<4
+evidently>=0.4,<0.8
+pytest>=8,<9

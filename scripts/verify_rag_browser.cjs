@@ -4,7 +4,7 @@ async function main() {
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage();
-    await page.goto('http://127.0.0.1:8000/');
+    await page.goto('http://127.0.0.1:8000/app');
     await page.locator('[data-page-link="documents"]').click();
     await page.locator('#doc-query').fill('Quels dangers OSHA 1910.212 pour les machines ?');
     await page.locator('#doc-search button[type="submit"]').click();

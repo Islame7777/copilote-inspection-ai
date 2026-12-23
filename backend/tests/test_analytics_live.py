@@ -201,13 +201,14 @@ def test_assistant_ollama_utilise_inspection_et_citations_retrouvees(client, mon
         if url.endswith("/api/tags"):
             return io.BytesIO(json.dumps({"models": [{"name": "local-test"}]}).encode())
         payload = json.loads(request.data)
-        assert "detector_output" in payload["prompt"]
+        assert "sorties_modele" in payload["prompt"]
+        assert "I1" in payload["prompt"]
         assert "guide_test.txt" in payload["prompt"]
         return io.BytesIO(json.dumps({"response": "Vérifier la zone [D1]."}).encode())
 
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     response = client.post(f"/assistant/inspections/{created['id']}/ask",
-                           json={"question": "Que faire ?"})
+                           json={"question": "Que vérifier visuellement ?"})
     assert response.status_code == 200
     assert response.json()["status"] == "answer_generated"
     assert response.json()["model"] == "local-test"
@@ -228,7 +229,7 @@ def test_assistant_rejette_une_citation_ollama_inconnue(client, monkeypatch):
 
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     response = client.post(f"/assistant/inspections/{created['id']}/ask",
-                           json={"question": "Que faire ?"})
+                           json={"question": "Inspection visuelle requise ?"})
     assert response.status_code == 200
     assert response.json()["status"] == "citation_validation_failed"
     assert response.json()["answer"] is None

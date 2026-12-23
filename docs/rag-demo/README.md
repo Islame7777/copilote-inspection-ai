@@ -31,4 +31,20 @@ Exécuter `POST /documents/search` sur les questions du tableau et contrôler le
 | Quel est le périmètre général de 1910.147 pendant la maintenance ? | `osha-1910-147-hazardous-energy.md` | Top 1 attendu; démarrage inattendu et énergie stockée doivent être retrouvés. |
 | Qui applique le verrouillage et qui doit être averti ? | `osha-1910-147-hazardous-energy.md` | Top 1; passage sur les employés autorisés et la notification des employés concernés. |
 
-La proposition courante est extractive et générique; les passages renvoyés correspondent textuellement aux chunks indexés et peuvent être ouverts via leur référence. Le parcours navigateur a ouvert un passage et vérifié le lien cliquable vers OSHA. Aucune réponse générative Ollama n’a été évaluée en fidélité; toute affirmation future doit être contrôlée contre le passage cité. Aucune réponse ne doit transformer cette synthèse américaine en procédure locale.
+La proposition courante est extractive et générique; les passages renvoyés correspondent aux chunks indexés. La recherche évalue le document attendu dans le top 3 et une ancre lexicale du top passage. Ces contrôles ne démontrent pas qu'une réponse générée est sémantiquement fidèle.
+
+## Corpus acier et ingestion
+
+`data/documents/rag/Guide_RAG_detection_defauts_acier.pdf` n'est pas automatiquement indexé au démarrage. L'import est manuel via l'API d'ingestion (PDF accepté). Il a été ajouté à l'instance locale comme document 7, version `guide_rag_non_normatif_non_procedure_2026-12-22`, avec 10 chunks. Le document est une synthèse de littérature; il n'est ni une procédure de maintenance, ni une norme d'acceptation, ni une consigne de sécurité. Cette qualification est renvoyée dans les métadonnées RAG.
+
+L'import utilise SHA-256 pour éviter les doublons, garde la localisation PDF/page quand elle est disponible et découpe le texte en blocs de 1 200 caractères avec chevauchement de 180. L'index est persistant en base; les fichiers à indexer ne sont pas chargés automatiquement depuis ce chemin.
+
+## Évaluation reproductible du 22 décembre 2026
+
+La sortie détaillée est `evaluation-2026-12-22-observability-rag.json`. Elle représente une exécution locale réelle antérieure au dernier ajustement du script d'évaluation. Le corpus déclaré dans ce résultat ne mentionne pas encore le guide acier; le résultat ne doit donc pas être présenté comme mesure complète du corpus actuel. Docker Desktop n'étant pas accessible lors de la dernière vérification, le benchmark n'a pas pu être relancé après les changements.
+
+Valeurs de cette exécution (20 questions principales, 6 ambiguës et 3 hors périmètre) : recall@3 1,00; source attendue en première position 0,95; MRR 0,975; précision documentaire@3 0,70; présence d'un fait pré-déclaré dans le passage top 1 0,65; champs de citation document+chunk 1,00. Les trois questions hors périmètre ont été refusées (1,00). Pour les six questions ambiguës, deux ont retrouvé le guide acier et quatre n'ont renvoyé aucune source (4/6, soit 0,667); ce taux est un taux d'absence de source, pas une mesure de fidélité. La précision documentaire considère tout résultat du document attendu comme pertinent, même si le passage peut être peu pertinent.
+
+La fidélité sémantique automatique est `null` et n'a pas été notée par un évaluateur humain. Le contrôle de citations est une garde lexicale (termes communs, identifiant de source connu et présence d'une citation par phrase), pas un test d'implication sémantique. Ne pas en déduire une fidélité réelle.
+
+Pour rejouer avec l'API locale et une clé non imprimée dans le terminal : définir `API_KEY` dans l'environnement, puis exécuter `python scripts/evaluate_rag.py`. Le rapport écrit dans `docs/rag-demo/`; ne pas publier la clé dans une commande, un journal ou un artefact.
