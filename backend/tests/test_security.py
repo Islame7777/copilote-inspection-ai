@@ -30,13 +30,13 @@ def test_same_origin_mutation_works_without_credentials(client):
 
 def test_live_websocket_requires_local_same_origin(client):
     with client.websocket_connect(
-        "/ws/live", headers={"Origin": "http://127.0.0.1:8000"}
+        "/ws/live", headers={"Host": "127.0.0.1:8000", "Origin": "http://127.0.0.1:8000"}
     ) as websocket:
         assert websocket.receive_json()["type"] == "ready"
 
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect(
-            "/ws/live", headers={"Origin": "http://attacker.invalid"}
+            "/ws/live", headers={"Host": "127.0.0.1:8000", "Origin": "http://attacker.invalid"}
         ):
             pass
 

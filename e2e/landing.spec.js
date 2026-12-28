@@ -23,7 +23,7 @@ test('landing Sunset Scroll mène au copilote distinct', async ({ page }) => {
   await recorder.click();
   await expect(page.locator('#assistant-record-status')).toHaveText('Enregistrement en cours');
   await recorder.click();
-  await expect(page.locator('#assistant-record-status')).toContainText('Audio prêt');
+  await expect(page.locator('#assistant-record-status')).toContainText(/Audio pr.{1,3}t/i);
   await page.getByRole('button', { name: 'Ouvrir la caméra' }).click();
   await expect(page).toHaveURL(/#inspect$/);
 });

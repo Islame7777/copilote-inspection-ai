@@ -1,14 +1,15 @@
-const { defineConfig, devices } = require('@playwright/test');
+﻿const { defineConfig, devices } = require('@playwright/test');
 
 module.exports = defineConfig({
   testDir: './e2e',
   timeout: 180_000,
   expect: { timeout: 15_000 },
-  fullyParallel: false,
-  reporter: [['list']],
+fullyParallel: false,
+workers: 1,
+reporter: [['list']],
   use: {
     ...devices['Desktop Chrome'],
-    baseURL: 'http://127.0.0.1:8001',
+    baseURL: 'http://127.0.0.1:8000',
     launchOptions: {
       args: [
         '--use-fake-device-for-media-stream',
@@ -20,3 +21,4 @@ module.exports = defineConfig({
   },
   outputDir: 'test-results',
 });
+

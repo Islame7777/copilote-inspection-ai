@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="680" viewBox="0 0 1200 680" role="img" aria-labelledby="title desc">
+  <title id="title">Architecture observée de Vistara Industria</title>
+  <desc id="desc">Interface statique et navigateur reliés à FastAPI, aux modèles locaux, à PostgreSQL et Redis, puis aux outils de supervision et de MLOps.</desc>
+  <defs>
+    <style>
+      .bg{fill:#f8f5ef}.box{fill:#fffdf9;stroke:#3a1f3d;stroke-width:2;rx:16}.sub{fill:#edf2ee;stroke:#7c9a8a;stroke-width:2;rx:14}.ops{fill:#f4efe6;stroke:#b99b68;stroke-width:2;rx:14}.title{font:600 20px Arial,sans-serif;fill:#3a1f3d}.label{font:15px Arial,sans-serif;fill:#302b30}.small{font:13px Arial,sans-serif;fill:#5d5860}.arrow{stroke:#7c9a8a;stroke-width:3;fill:none;marker-end:url(#arr)}
+    </style>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7c9a8a"/></marker>
+  </defs>
+  <rect class="bg" width="1200" height="680"/>
+  <text x="40" y="48" class="title">Architecture logicielle documentée depuis le dépôt</text>
+  <text x="40" y="74" class="small">Le schéma décrit les composants configurés. La disponibilité live varie selon les services démarrés.</text>
+  <rect class="box" x="40" y="130" width="220" height="150"/><text x="62" y="166" class="title">Navigateur</text><text x="62" y="198" class="label">Interface HTML / JS / CSS</text><text x="62" y="224" class="label">Caméra locale · assistant</text><text x="62" y="250" class="label">Pages BI · monitoring · MLOps</text>
+  <rect class="box" x="350" y="130" width="250" height="150"/><text x="374" y="166" class="title">API FastAPI</text><text x="374" y="198" class="label">Inspection · rapports · RAG</text><text x="374" y="224" class="label">Auth API · métriques · WebSocket</text><text x="374" y="250" class="label">Séquence d'inférence persistée</text>
+  <rect class="sub" x="700" y="90" width="220" height="115"/><text x="724" y="128" class="title">Vision locale</text><text x="724" y="158" class="label">YOLO11 / ONNX</text><text x="724" y="183" class="label">PatchCore · metal_nut</text>
+  <rect class="sub" x="700" y="230" width="220" height="115"/><text x="724" y="268" class="title">Assistant</text><text x="724" y="298" class="label">Whisper local optionnel</text><text x="724" y="323" class="label">RAG · embeddings locaux</text>
+  <rect class="box" x="990" y="130" width="170" height="150"/><text x="1012" y="166" class="title">Données</text><text x="1012" y="198" class="label">PostgreSQL</text><text x="1012" y="224" class="label">Inspections · documents</text><text x="1012" y="250" class="label">Redis déclaré</text>
+  <path class="arrow" d="M260 205H345"/><path class="arrow" d="M600 175H695"/><path class="arrow" d="M600 235H695"/><path class="arrow" d="M920 175H985"/><path class="arrow" d="M920 285C955 285 955 250 985 250"/>
+  <rect class="ops" x="350" y="410" width="250" height="150"/><text x="374" y="448" class="title">Observabilité</text><text x="374" y="480" class="label">Prometheus · scrape /metrics</text><text x="374" y="506" class="label">Grafana · dashboards provisionnés</text><text x="374" y="532" class="label">Alertes configurées</text>
+  <rect class="ops" x="700" y="410" width="250" height="150"/><text x="724" y="448" class="title">MLOps local</text><text x="724" y="480" class="label">DVC · données et stages</text><text x="724" y="506" class="label">MLflow · SQLite / Registry</text><text x="724" y="532" class="label">Evidently · Pandera</text>
+  <rect class="ops" x="990" y="410" width="170" height="150"/><text x="1012" y="448" class="title">Power BI</text><text x="1012" y="480" class="label">Vues SQL · DAX</text><text x="1012" y="506" class="label">PBIX absent</text><text x="1012" y="532" class="label">Assemblage Desktop</text>
+  <path class="arrow" d="M470 280V405"/><path class="arrow" d="M490 280C630 330 700 340 800 405"/><path class="arrow" d="M1090 280V405"/>
+  <text x="40" y="625" class="small">Sources : docker-compose.yml, backend/app/main.py, backend/app/static/app.js, ops/, docs/POWER_BI.md et docs/powerbi/.</text>
+</svg>

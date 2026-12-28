@@ -47,6 +47,7 @@ test('l’éditeur corrige une inspection réelle et met la correction en file',
   await page.mouse.move(bounds.x + bounds.width * 0.34, bounds.y + bounds.height * 0.38);
   await page.mouse.up();
   await expect(page.locator('#annotation-count')).toContainText('2 boite(s) ajoutee(s)');
+  await page.locator('#correction-technician').fill('Playwright E2E');
   const savedResponse = page.waitForResponse(response =>
     response.request().method() === 'POST' && /\/inspections\/\d+\/corrections$/.test(response.url()));
   await page.locator('[data-action="save-annotation"]').click();

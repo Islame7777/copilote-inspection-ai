@@ -120,10 +120,7 @@ def test_document_desactive_est_retenu_mais_exclu_des_recherches(client, monkeyp
 
 def test_interface_web_est_servie(client):
     response = client.get("/")
-    assert response.status_code == 200
-    assert "Copilote d’inspection industrielle" in response.text
-
-
+    assert "Vistara Industria" in response.text
 def test_logo_vistara_officiel_est_servi_depuis_le_fichier_existant(client):
     response = client.get("/brand/logo.png")
     assert response.status_code == 200

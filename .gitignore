@@ -6,6 +6,8 @@
 *.db
 __pycache__/
 .env
+.mobile-certs/
+ops/mobile-certs/
 .env.*
 !.env.example
 *.pem
@@ -46,6 +48,7 @@ venv/
 mlruns/
 .dvc/storage/
 ops/prometheus/api_key
+.mobile-runtime/
 
 # Sauvegardes et dossiers locaux
 *.bak

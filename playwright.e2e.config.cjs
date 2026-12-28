@@ -1,4 +1,4 @@
-const { defineConfig, devices } = require('@playwright/test');
+﻿const { defineConfig, devices } = require('@playwright/test');
 const path = require('node:path');
 
 module.exports = defineConfig({
@@ -9,10 +9,11 @@ module.exports = defineConfig({
   reporter: [['list']],
   use: {
     ...devices['Desktop Chrome'],
-    baseURL: 'http://127.0.0.1:8001',
+    baseURL: 'http://127.0.0.1:8000',
     launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] },
     permissions: ['camera', 'microphone'],
     headless: true,
   },
   outputDir: 'test-results',
 });
+

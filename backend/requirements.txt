@@ -15,6 +15,7 @@ opencv-python-headless
 torch
 torchvision
 Pillow
+qrcode[pil]>=7.4,<9
 numpy
 ultralytics
 onnx

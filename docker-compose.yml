@@ -46,6 +46,7 @@ services:
       - ./.mlflow:/mlflow:ro
       - ./reports/evidently:/reports/evidently:ro
     environment:
+      MOBILE_PUBLIC_BASE_URL: ${MOBILE_PUBLIC_BASE_URL:-}
       MLFLOW_DB_PATH: /mlflow/mlflow.db
       PROMETHEUS_READY_URL: http://prometheus:9090/-/ready
       PROMETHEUS_QUERY_URL: http://prometheus:9090/api/v1/query
@@ -57,12 +58,25 @@ services:
       PATCHCORE_CORESET: /models/metal_nut_coreset_10000_random_seed42.pt
       PATCHCORE_OUTPUT: /data/anomaly_maps
       OLLAMA_BASE_URL: http://host.docker.internal:11434
-    command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"]
+    command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --no-access-log"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
       interval: 10s
       timeout: 3s
       retries: 6
+
+  mobile_gateway:
+    image: nginx:1.27-alpine
+    profiles: ["mobile"]
+    ports:
+      - "0.0.0.0:8443:8443"
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./ops/mobile/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./ops/mobile-certs:/etc/nginx/certs:ro
+    depends_on:
+      backend:
+        condition: service_healthy
 
   prometheus:
     image: prom/prometheus:v3.5.0

@@ -1,10 +1,12 @@
 import json
 import hashlib
+import base64
 import ipaddress
 import sqlite3
 import logging
 import os
 import re
+import secrets
 import asyncio
 import csv
 import contextvars
@@ -23,8 +25,10 @@ import cv2
 import numpy as np
 import redis as redis_client
 from fastapi import FastAPI, UploadFile, File, Depends, HTTPException, Form, status, Query, WebSocket, WebSocketDisconnect, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from PIL import Image
+import qrcode
+import qrcode.constants
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm.attributes import flag_modified
@@ -41,6 +45,7 @@ from .schemas import (
 )
 from . import vision
 from . import patchcore
+from . import object_learning
 from . import voice
 from . import fusion
 from . import decision, rag
@@ -68,7 +73,7 @@ def _local_host(host_header: str) -> bool:
         if (not hostname or parsed.username or parsed.password or parsed.path or parsed.query
                 or parsed.fragment or port not in (None, 8000)):
             return False
-        if hostname.casefold() == "localhost":
+        if hostname.casefold() in ("localhost", "backend"):
             return True
         return ipaddress.ip_address(hostname).is_loopback
     except ValueError:
@@ -88,6 +93,10 @@ logger = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 LIVE_INFERENCE_LOCK = threading.Lock()
+MOBILE_SESSIONS: dict[str, dict] = {}
+MOBILE_SESSIONS_LOCK = threading.Lock()
+MOBILE_SESSION_TTL_SECONDS = 900
+MOBILE_PUBLIC_BASE_URL = os.getenv("MOBILE_PUBLIC_BASE_URL", "").strip().rstrip("/")
 REQUEST_CORRELATION_ID = contextvars.ContextVar("request_correlation_id", default=None)
 
 UPLOAD_DIR = Path("/data/uploads")
@@ -300,16 +309,73 @@ def _rechercher_rag_mesure(db: Session, query: str, top_k: int = 5) -> dict:
         _record_stage("rag_search", outcome, duration)
 
 
+def _mobile_token_from_path(path: str) -> str | None:
+    match = re.fullmatch(r"/(?:mobile|ws/mobile/(?:phone|control))/([A-Za-z0-9_-]{43})", path)
+    return match.group(1) if match else None
+
+
+def _get_mobile_session(token: str | None) -> dict | None:
+    if not token:
+        return None
+    with MOBILE_SESSIONS_LOCK:
+        session = MOBILE_SESSIONS.get(token)
+        if not session or session["expires_at"] <= time.monotonic():
+            MOBILE_SESSIONS.pop(token, None)
+            return None
+        return session
+
+
+def _validated_mobile_public_base(value: str) -> tuple[str, str] | None:
+    """Accept only an explicit HTTPS Quick Tunnel origin; forwarded headers are never used."""
+    if not value:
+        return None
+    try:
+        parsed = urlparse(value)
+        host = parsed.hostname or ""
+        if (parsed.scheme != "https" or parsed.username or parsed.password or parsed.port
+                or parsed.path or parsed.query or parsed.fragment
+                or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com", host, re.I)):
+            raise ValueError
+    except ValueError:
+        raise HTTPException(status_code=503, detail="MOBILE_PUBLIC_BASE_URL doit être une origine HTTPS trycloudflare.com valide.")
+    return f"https://{host.lower()}", host.lower()
+
+
 @app.middleware("http")
 async def local_origin_protection(request: Request, call_next):
-    """Restrict browser-facing HTTP to loopback authorities and same-origin requests."""
+    """Keep HTTP local, with one session-bound phone-page exception through Nginx."""
     host = request.headers.get("host", "")
-    if not _local_host(host):
-        return JSONResponse(status_code=403, content={"detail": "Hôte local invalide."})
-    origin = request.headers.get("origin")
-    if origin is not None and not _origin_matches(origin, host, request.url.scheme):
-        return JSONResponse(status_code=403, content={"detail": "Origine externe refusée."})
-    return await call_next(request)
+    if _local_host(host):
+        origin = request.headers.get("origin")
+        if origin is not None and not _origin_matches(origin, host, request.url.scheme):
+            return JSONResponse(status_code=403, content={"detail": "Origine externe refusée."})
+        return await call_next(request)
+    if mobile_gateway_guard(request):
+        return await call_next(request)
+    return JSONResponse(status_code=403, content={"detail": "Hôte local invalide."})
+
+
+def mobile_gateway_guard(request: Request) -> bool:
+    """Normalize only a valid GET /mobile/<token> request from its session gateway."""
+    if request.method != "GET":
+        return False
+    match = re.fullmatch(r"/mobile/([A-Za-z0-9_-]{43})", request.url.path)
+    if not match:
+        return False
+    token = match.group(1)
+    host = request.headers.get("host", "")
+    session = _get_mobile_session(token)
+    origin = request.headers.get("origin", "")
+    if (not session or host.casefold() != session["gateway_host"].casefold()
+            or (origin and origin.casefold() != session["gateway_origin"].casefold())):
+        return False
+    # local_origin_protection owns the allow decision and normalizes the request
+    # before the route runs. No forwarded header participates in this decision.
+    request.scope["headers"] = [
+        (key, value) for key, value in request.scope["headers"]
+        if key.lower() not in (b"host", b"origin", b"x-forwarded-host", b"x-forwarded-proto")
+    ] + [(b"host", b"localhost:8000")]
+    return True
 
 
 @app.get("/health")
@@ -577,6 +643,410 @@ def _ollama_base_url():
     return base
 
 
+@app.post("/mobile/sessions")
+def create_mobile_session(payload: dict):
+    public_base = _validated_mobile_public_base(MOBILE_PUBLIC_BASE_URL)
+    if public_base:
+        phone_url, gateway_origin = public_base[0], public_base[0]
+        # cloudflared uses the local service URL as the origin Host unless an
+        # httpHostHeader override is configured. The loopback listener is exact
+        # and not reachable from the phone or the LAN.
+        gateway_host = "127.0.0.1:8080"
+        phone_host = None
+    else:
+        raw_host = str(payload.get("phone_host", "")).strip()
+        try:
+            address = ipaddress.ip_address(raw_host)
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Saisissez l’IPv4 privée du PC pour le mode LAN, ou démarrez le script Cloudflare Quick Tunnel.")
+        if not isinstance(address, ipaddress.IPv4Address) or not address.is_private or address.is_loopback:
+            raise HTTPException(status_code=422, detail="Adresse IPv4 privée du PC requise.")
+        phone_url = f"https://{address}:8443"
+        gateway_origin = phone_url
+        gateway_host = f"{address}:8443"
+        phone_host = str(address)
+    now = time.monotonic()
+    token = secrets.token_urlsafe(32)
+    with MOBILE_SESSIONS_LOCK:
+        for key in [key for key, value in MOBILE_SESSIONS.items() if value["expires_at"] <= now]:
+            MOBILE_SESSIONS.pop(key, None)
+        if len(MOBILE_SESSIONS) >= 8:
+            raise HTTPException(status_code=429, detail="Trop de sessions téléphone actives.")
+        MOBILE_SESSIONS[token] = {"expires_at": now + MOBILE_SESSION_TTL_SECONDS,
+                                  "id": str(uuid.uuid4()),
+                                  "phone_url": phone_url,
+                                  "phone_host": phone_host, "gateway_host": gateway_host,
+                                  "gateway_origin": gateway_origin, "phone": None, "control": None,
+                                  "latest_frame": None, "frames": 0, "paused": False,
+                                  "training": None, "inspection_object": None,
+                                  "capture_requested_id": None,
+                                  "verdicts": 0, "defects": 0}
+    return {"token": token, "url": f"{phone_url}/mobile/{token}",
+            "qr_url": f"/mobile/sessions/{token}/qr.png",
+            "connection_mode": "cloudflare" if public_base else "lan",
+            "expires_in": MOBILE_SESSION_TTL_SECONDS}
+
+
+@app.get("/mobile/sessions/{token}/qr.png", include_in_schema=False)
+def mobile_session_qr(token: str):
+    session = _get_mobile_session(token)
+    if not session:
+        raise HTTPException(status_code=404, detail="Invitation téléphone expirée ou révoquée.")
+    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, box_size=8, border=3)
+    qr.add_data(f"{session['phone_url']}/mobile/{token}")
+    qr.make(fit=True)
+    image = qr.make_image(fill_color="#3A1F3D", back_color="#FBF7EF")
+    stream = io.BytesIO()
+    image.save(stream, format="PNG")
+    return Response(stream.getvalue(), media_type="image/png",
+                    headers={"Cache-Control": "no-store, max-age=0"})
+
+
+@app.delete("/mobile/sessions/{token}")
+def revoke_mobile_session(token: str):
+    with MOBILE_SESSIONS_LOCK:
+        existed = MOBILE_SESSIONS.pop(token, None) is not None
+    return {"revoked": existed}
+
+
+@app.post("/mobile/sessions/{token}/false-alert")
+def mobile_false_alert(token: str, payload: dict, db: Session = Depends(get_db)):
+    session = _get_mobile_session(token)
+    if not session:
+        raise HTTPException(status_code=410, detail="Invitation téléphone expirée.")
+    if not isinstance(payload.get("score"), (int, float)) or not isinstance(payload.get("threshold"), (int, float)):
+        raise HTTPException(status_code=422, detail="Score et seuil sont requis.")
+    db.add(models.ProcessingEvent(correlation_id=session["id"], event_type="line_false_alert_confirmed",
+        details={"object_id": str(payload.get("object_id", ""))[:50], "score": float(payload["score"]),
+                 "threshold": float(payload["threshold"]), "confirmation": "operateur"}))
+    db.commit()
+    return {"saved": True, "message": "Fausse alerte tracée comme confirmation humaine."}
+
+
+@app.post("/mobile/sessions/{token}/human-review")
+def mobile_human_review(token: str, payload: dict, db: Session = Depends(get_db)):
+    session = _get_mobile_session(token)
+    if not session:
+        raise HTTPException(status_code=410, detail="Invitation téléphone expirée.")
+    verdict = payload.get("verdict")
+    if verdict not in {"normal", "anomaly"}:
+        raise HTTPException(status_code=422, detail="Verdict humain invalide.")
+    db.add(models.ProcessingEvent(correlation_id=session["id"], event_type="line_human_vs_ai_review",
+        details={"object_id": str(payload.get("object_id", ""))[:50],
+                 "human_verdict": verdict, "model_verdict": str(payload.get("model_verdict", ""))[:20],
+                 "score": payload.get("score"), "threshold": payload.get("threshold")}))
+    db.commit()
+    return {"saved": True, "human_verdict": verdict, "model_verdict": payload.get("model_verdict")}
+
+
+@app.get("/mobile/sessions/{token}/captures")
+def mobile_session_captures(token: str, db: Session = Depends(get_db)):
+    session = _get_mobile_session(token)
+    if not session:
+        raise HTTPException(status_code=410, detail="Invitation téléphone expirée.")
+    events = (db.query(models.ProcessingEvent)
+              .filter_by(correlation_id=session["id"], event_type="line_piece_captured")
+              .order_by(models.ProcessingEvent.id.asc()).all())
+    rows = []
+    for event in events:
+        details = event.details or {}
+        rows.append({"inspection_id": details.get("inspection_id"),
+                     "object_id": details.get("object_id"),
+                     "object_name": details.get("object_name"),
+                     "score": details.get("score"), "threshold": details.get("threshold"),
+                     "verdict": details.get("verdict"),
+                     "image_url": f"/mobile/sessions/{token}/captures/{details.get('inspection_id')}/image"})
+    return {"captures": rows}
+
+
+@app.get("/mobile/sessions/{token}/captures/{inspection_id}/image", include_in_schema=False)
+def mobile_session_capture_image(token: str, inspection_id: int, db: Session = Depends(get_db)):
+    session = _get_mobile_session(token)
+    if not session:
+        raise HTTPException(status_code=410, detail="Invitation téléphone expirée.")
+    event = (db.query(models.ProcessingEvent)
+             .filter_by(correlation_id=session["id"], event_type="line_piece_captured")
+             .all())
+    details = next(((row.details or {}) for row in event
+                    if (row.details or {}).get("inspection_id") == inspection_id), None)
+    if not details:
+        raise HTTPException(status_code=404, detail="Capture introuvable pour cette session.")
+    path = Path(str(details.get("image_path", ""))).resolve()
+    try:
+        path.relative_to(UPLOAD_DIR.resolve())
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Capture introuvable.")
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Fichier de capture absent.")
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
+
+
+def _persist_line_capture(session: dict, payload: bytes, result: dict) -> dict:
+    capture_dir = UPLOAD_DIR / "line" / session["id"]
+    capture_dir.mkdir(parents=True, exist_ok=True)
+    image_path = capture_dir / f"{uuid.uuid4().hex}.jpg"
+    image_path.write_bytes(payload)
+    db = SessionLocal()
+    try:
+        detections = {"detector": "PatchCore ResNet18 (mémoire dédiée)",
+                      "object_id": result["object_id"], "object_name": result["object_name"],
+                      "score": float(result["score"]), "threshold": float(result["threshold"]),
+                      "verdict": result["verdict"]}
+        inspection = models.Inspection(image_path=str(image_path), detections=detections,
+                                       status="pending", provenance="non_verifiee")
+        db.add(inspection)
+        db.flush()
+        db.add(models.InspectionContext(inspection_id=inspection.id,
+            equipment_name=result["object_name"],
+            details={"source": "ligne_mobile", "object_id": result["object_id"]}))
+        _event(db, session["id"], "line_piece_captured", inspection.id,
+               details={**detections, "inspection_id": inspection.id, "image_path": str(image_path)})
+        db.commit()
+        return {"inspection_id": inspection.id, **detections}
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+@app.get("/patchcore/objects")
+def patchcore_objects():
+    return {"objects": object_learning.list_objects(), "model_family": "PatchCore ResNet18"}
+
+
+async def _mobile_control_send(session: dict, payload, binary: bool = False):
+    control = session.get("control")
+    if not control:
+        return
+    lock = session.get("control_send_lock")
+    if lock is None:
+        lock = session.setdefault("control_send_lock", asyncio.Lock())
+    async with lock:
+        if binary:
+            await control.send_bytes(payload)
+        else:
+            await control.send_json(payload)
+
+
+@app.get("/mobile/{token}", response_class=HTMLResponse, include_in_schema=False)
+def mobile_camera_page(token: str):
+    if not _get_mobile_session(token):
+        raise HTTPException(status_code=410, detail="Cette invitation téléphone a expiré.")
+    token_js = json.dumps(token)
+    return HTMLResponse(f"""<!doctype html><html lang=fr><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1"><meta name=theme-color content=#3A1F3D>
+<title>Caméra Vistara</title><style>*{{box-sizing:border-box}}body{{margin:0;padding:18px;background:#FBF7EF;color:#29242B;font:16px system-ui}}main{{max-width:620px;margin:auto}}h1{{color:#3A1F3D}}video{{width:100%;max-height:60vh;object-fit:cover;background:#201a20;border-radius:14px}}button{{padding:13px 18px;border:0;border-radius:11px;background:#3A1F3D;color:white;font-weight:700}}#status{{padding:10px;border-radius:9px;background:#eee7db}}small{{color:#665d68}}</style>
+<main><h1>Caméra Vistara</h1><p>Images envoyées au PC via une connexion HTTPS sécurisée.</p>
+<video id=v autoplay muted playsinline></video><p id=status>Prêt à demander l’accès caméra.</p>
+<button id=start>Connecter la caméra</button> <button id=stop disabled>Arrêter</button><p><small>L’invitation expire après quinze minutes.</small></p></main><script>
+const token={token_js},video=document.querySelector('#v'),status=document.querySelector('#status');let stream=null,socket=null,timer=null,pending=false;
+document.querySelector('#start').onclick=async()=>{{try{{if(!navigator.mediaDevices?.getUserMedia)throw new Error('Caméra indisponible : ouvrez cette page en HTTPS.');stream=await navigator.mediaDevices.getUserMedia({{video:{{facingMode:'environment',width:{{ideal:1280}}}},audio:false}});video.srcObject=stream;await video.play();const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');socket=new WebSocket('wss://'+location.host+'/ws/mobile/phone/'+token);socket.binaryType='arraybuffer';socket.onopen=()=>{{status.textContent='Connecté au PC · 3 images JPEG/s';document.querySelector('#start').disabled=true;document.querySelector('#stop').disabled=false;timer=setInterval(()=>{{if(pending||socket.readyState!==WebSocket.OPEN||!video.videoWidth)return;pending=true;canvas.width=Math.min(1280,video.videoWidth);canvas.height=Math.round(video.videoHeight*canvas.width/video.videoWidth);ctx.drawImage(video,0,0,canvas.width,canvas.height);canvas.toBlob(blob=>{{if(blob&&socket.readyState===WebSocket.OPEN)socket.send(blob);else pending=false}},'image/jpeg',.74)}},333)}};socket.onmessage=e=>{{try{{const m=JSON.parse(e.data);if(m.type==='frame_ack')pending=false;if(m.type==='expired'){{status.textContent='Invitation expirée. Créez un nouveau QR code.';stop()}}}}catch{{}}}};socket.onerror=()=>status.textContent='Connexion WebSocket impossible. Vérifiez Internet et le QR code.';socket.onclose=e=>{{pending=false;if(e.code===4408||e.reason.includes('expir'))status.textContent='Invitation expirée. Créez un nouveau QR code.';else if(e.code===4403)status.textContent='Invitation refusée ou origine non autorisée.';else status.textContent='Connexion fermée. Vérifiez le réseau puis réessayez.'}}}}catch(e){{status.textContent=e.name==='NotAllowedError'?'Accès caméra refusé. Autorisez la caméra dans le navigateur.':e.name==='NotFoundError'?'Aucune caméra disponible.':'Erreur caméra : '+e.message}}}};
+function stop(){{clearInterval(timer);timer=null;stream?.getTracks().forEach(t=>t.stop());stream=null;if(socket?.readyState<2)socket.close();document.querySelector('#start').disabled=false;document.querySelector('#stop').disabled=true}}document.querySelector('#stop').onclick=stop;window.onpagehide=stop;
+</script></html>""")
+
+
+@app.websocket("/ws/mobile/phone/{token}")
+async def mobile_phone_socket(websocket: WebSocket, token: str):
+    session = _get_mobile_session(token)
+    host, origin = websocket.headers.get("host", ""), websocket.headers.get("origin", "")
+    if (not session or host.casefold() != session["gateway_host"].casefold()
+            or origin.casefold() != session["gateway_origin"].casefold()):
+        await websocket.close(code=4403, reason="Invitation téléphone invalide")
+        return
+    await websocket.accept()
+    session["phone"] = websocket
+    try:
+        await websocket.send_json({"type": "ready", "fps": 3})
+        while True:
+            if not _get_mobile_session(token):
+                await websocket.send_json({"type": "expired"})
+                await websocket.close(code=4408, reason="Invitation expirée")
+                break
+            payload = await websocket.receive_bytes()
+            if len(payload) > 2 * 1024 * 1024:
+                await websocket.send_json({"type": "frame_ack", "accepted": False, "reason": "jpeg_trop_volumineux"})
+                continue
+            session["latest_frame"] = payload
+            session["frames"] += 1
+            control = session.get("control")
+            if control and not session["paused"]:
+                try:
+                    await _mobile_control_send(session, payload, binary=True)
+                except Exception:
+                    session["control"] = None
+            object_id = session.get("inspection_object")
+            if control and object_id and not session["paused"]:
+                if not LIVE_INFERENCE_LOCK.acquire(blocking=False):
+                    await websocket.send_json({"type": "frame_ack", "accepted": True})
+                    await _mobile_control_send(session, {"type": "busy", "message": "Une inférence est déjà en cours."})
+                    continue
+                try:
+                    result = await asyncio.to_thread(
+                        object_learning.inspect_object, payload, object_id,
+                        str(patchcore.OUTPUT_DIR / "mobile" / object_id))
+                    heatmap_png = result.pop("heatmap_png")
+                    session["verdicts"] += 1
+                    session["defects"] += int(result["verdict"] == "anomaly")
+                    await _mobile_control_send(session, {"type": "inspection_result", **result,
+                        "verdicts": session["verdicts"], "defects": session["defects"],
+                        "heatmap": base64.b64encode(heatmap_png).decode("ascii")})
+                    capture_id = session.get("capture_requested_id")
+                    if capture_id:
+                        session["capture_requested_id"] = None
+                        quality = object_learning.image_quality(payload)
+                        if not quality["accepted"]:
+                            await _mobile_control_send(session, {"type": "capture_rejected", **quality})
+                        else:
+                            try:
+                                saved = await asyncio.to_thread(_persist_line_capture, session, payload, result)
+                                await _mobile_control_send(session, {"type": "piece_captured", **saved})
+                                await _mobile_control_send(session, payload, binary=True)
+                            except Exception as exc:
+                                logger.exception("Could not persist a captured line inspection")
+                                await _mobile_control_send(session, {"type": "error",
+                                    "message": "Capture analysée, mais non enregistrée en base : " + str(exc)[:180]})
+                except Exception as exc:
+                    session["capture_requested_id"] = None
+                    await _mobile_control_send(session, {"type": "error", "message": str(exc)[:250]})
+                finally:
+                    LIVE_INFERENCE_LOCK.release()
+            await websocket.send_json({"type": "frame_ack", "accepted": True})
+    except WebSocketDisconnect:
+        pass
+    finally:
+        if session.get("phone") is websocket:
+            session["phone"] = None
+            session["capture_requested_id"] = None
+            try:
+                await _mobile_control_send(session, {"type": "phone_disconnected"})
+            except Exception:
+                session["control"] = None
+
+
+@app.websocket("/ws/mobile/control/{token}")
+async def mobile_control_socket(websocket: WebSocket, token: str):
+    session = _get_mobile_session(token)
+    host, origin = websocket.headers.get("host", ""), websocket.headers.get("origin", "")
+    scheme = "https" if websocket.url.scheme == "wss" else "http"
+    if not session or not _local_host(host) or not _origin_matches(origin, host, scheme):
+        await websocket.close(code=4403, reason="Session locale invalide")
+        return
+    if session.get("control"):
+        await websocket.close(code=4409, reason="Écran de contrôle déjà connecté")
+        return
+    await websocket.accept()
+    session["control"] = websocket
+    session["control_send_lock"] = asyncio.Lock()
+    try:
+        await _mobile_control_send(session, {"type": "ready", "frames": session["frames"]})
+        if session.get("phone"):
+            await _mobile_control_send(session, {"type": "phone_connected"})
+        while True:
+            command = await websocket.receive_json()
+            kind = command.get("type")
+            if kind == "pause":
+                session["paused"] = bool(command.get("paused"))
+                await _mobile_control_send(session, {"type": "paused", "paused": session["paused"]})
+            elif kind == "status":
+                await _mobile_control_send(session, {"type": "status", "frames": session["frames"],
+                    "verdicts": session["verdicts"], "defects": session["defects"]})
+            elif kind == "start_training":
+                name = str(command.get("name", "")).strip()[:80]
+                if not name:
+                    await _mobile_control_send(session, {"type": "error", "message": "Saisissez le nom de la pièce."})
+                    continue
+                try:
+                    object_id = object_learning.object_id_for(name)
+                    if (object_learning.OBJECT_ROOT / object_id).exists():
+                        raise FileExistsError("Une mémoire avec ce nom existe déjà; elle ne sera pas écrasée.")
+                    stage_id = uuid.uuid4().hex
+                    stage_dir = object_learning.STAGING_ROOT / stage_id
+                    stage_dir.mkdir(parents=True, exist_ok=False)
+                    session["training"] = {"name": name, "object_id": object_id,
+                        "stage_id": stage_id, "stage_dir": str(stage_dir), "photos": []}
+                    session["inspection_object"] = None
+                    await _mobile_control_send(session, {"type": "training_started", "name": name,
+                        "object_id": object_id, "count": 0, "required": 20})
+                except (ValueError, FileExistsError) as exc:
+                    await _mobile_control_send(session, {"type": "error", "message": str(exc)})
+            elif kind == "keep_training_photo":
+                training, frame = session.get("training"), session.get("latest_frame")
+                if not training or not frame:
+                    await _mobile_control_send(session, {"type": "error", "message": "Aucune photo de téléphone à garder."})
+                    continue
+                if len(training["photos"]) >= 20:
+                    await _mobile_control_send(session, {"type": "error", "message": "Les 20 photos sont déjà prêtes."})
+                    continue
+                quality = object_learning.image_quality(frame)
+                if not quality["accepted"]:
+                    await _mobile_control_send(session, {"type": "photo_rejected", **quality})
+                    continue
+                digest = hashlib.sha256(frame).hexdigest()
+                if digest in training.setdefault("photo_hashes", set()):
+                    await _mobile_control_send(session, {"type": "photo_rejected",
+                        "reason": "Cette photo est déjà présente dans l’échantillon.", **quality})
+                    continue
+                photo_index = len(training["photos"]) + 1
+                photo_path = Path(training["stage_dir"]) / f"photo-{photo_index:02d}.jpg"
+                photo_path.write_bytes(frame)
+                training["photos"].append(str(photo_path))
+                training["photo_hashes"].add(digest)
+                await _mobile_control_send(session, {"type": "training_progress", "count": photo_index,
+                    "required": 20, "quality": quality})
+            elif kind == "finish_training":
+                training = session.get("training")
+                if not training or not training["photos"]:
+                    await _mobile_control_send(session, {"type": "error", "message": "Gardez au moins une photo nette avant de lancer le test."})
+                    continue
+                if not LIVE_INFERENCE_LOCK.acquire(blocking=False):
+                    await _mobile_control_send(session, {"type": "busy", "message": "Une inférence est déjà en cours."})
+                    continue
+                try:
+                    manifest = await asyncio.to_thread(object_learning.train_object,
+                        training["name"], training["object_id"], training["photos"], training["stage_dir"])
+                    session["training"] = None
+                    await _mobile_control_send(session, {"type": "training_complete", "object": manifest})
+                except Exception as exc:
+                    await _mobile_control_send(session, {"type": "error", "message": "Apprentissage impossible : " + str(exc)[:240]})
+                finally:
+                    LIVE_INFERENCE_LOCK.release()
+            elif kind == "inspect_object":
+                object_id = str(command.get("object_id", ""))
+                if not any(row["object_id"] == object_id for row in object_learning.list_objects()):
+                    await _mobile_control_send(session, {"type": "error", "message": "Mémoire PatchCore introuvable."})
+                    continue
+                session["inspection_object"] = object_id
+                session["training"] = None
+                session["capture_requested_id"] = None
+                await _mobile_control_send(session, {"type": "inspection_started", "object_id": object_id})
+            elif kind == "capture_piece":
+                if not session.get("phone"):
+                    await _mobile_control_send(session, {"type": "error", "message": "Le téléphone n’est pas connecté."})
+                elif session["paused"]:
+                    await _mobile_control_send(session, {"type": "error", "message": "Reprenez le flux avant de capturer une pièce."})
+                elif not session.get("inspection_object"):
+                    await _mobile_control_send(session, {"type": "error", "message": "Sélectionnez une mémoire PatchCore et démarrez l’inspection avant la capture."})
+                elif session.get("capture_requested_id"):
+                    await _mobile_control_send(session, {"type": "error", "message": "Une capture est déjà en cours."})
+                else:
+                    session["capture_requested_id"] = uuid.uuid4().hex
+                    await _mobile_control_send(session, {"type": "capture_queued",
+                        "message": "Capture armée : la prochaine image reçue sera analysée et enregistrée."})
+            elif kind == "stop":
+                session["inspection_object"] = None
+                session["training"] = None
+                session["capture_requested_id"] = None
+                await _mobile_control_send(session, {"type": "stopped"})
+            else:
+                await _mobile_control_send(session, {"type": "error", "message": "Commande non disponible."})
+    except WebSocketDisconnect:
+        pass
+    finally:
+        if session.get("control") is websocket:
+            session["control"] = None
+
+
 @app.get("/", include_in_schema=False)
 def accueil():
     return FileResponse(STATIC_DIR / "welcome.html")
@@ -638,7 +1108,7 @@ def create_inspection(
         raise HTTPException(status_code=422, detail="Provenance invalide.")
     if description and len(description.strip()) > 2000:
         raise HTTPException(status_code=422, detail="La description ne peut pas depasser 2000 caracteres.")
-    if image_source not in {"operateur", "dataset_demo"}:
+    if image_source not in {"operateur", "inspection_history", "dataset_demo"}:
         raise HTTPException(status_code=422, detail="Source d'image invalide.")
     if image_source == "dataset_demo" and provenance == "reelle":
         raise HTTPException(status_code=422,

@@ -241,7 +241,10 @@ def test_mode_live_limite_une_inference_et_retourne_les_metriques(client, monkey
         "defauts": [{"classe": "scratches", "confiance": .8,
                      "boite": [1, 2, 20, 30]}],
     })
-    with client.websocket_connect("/ws/live?fps=3") as ws:
+    with client.websocket_connect(
+        "/ws/live?fps=3",
+        headers={"Host": "127.0.0.1:8000", "Origin": "http://127.0.0.1:8000"},
+    ) as ws:
         ready = ws.receive_json()
         assert ready["type"] == "ready"
         ws.send_bytes(_png_bytes())

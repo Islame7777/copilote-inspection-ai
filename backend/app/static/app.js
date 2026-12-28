@@ -1,6 +1,7 @@
 const PAGE_INFO={
   assistant:{title:'Copilote IA',group:'Copilote IA',icon:'spark'},
   overview:{title:'Vue de supervision',group:'Supervision',icon:'grid'},
+  line:{title:'Ligne d’inspection',group:'Supervision',icon:'equipment'},
   inspect:{title:'Surveillance en direct',group:'Supervision',icon:'camera'},
   history:{title:'Inspections',group:'Supervision',icon:'list'},
   equipment:{title:'Equipements',group:'Supervision',icon:'equipment'},
@@ -17,14 +18,14 @@ const PAGE_INFO={
 };
 const NAV_GROUPS=[
   {label:'Copilote IA',pages:['assistant']},
-  {label:'Supervision',pages:['overview','inspect','history','equipment','alerts']},
+  {label:'Supervision',pages:['overview','line','inspect','history','equipment','alerts']},
   {label:'Analytique',pages:['analytics']},
   {label:'IA et MLOps',pages:['models','corrections','orchestration']},
   {label:'Performance',pages:['observability']},
   {label:'Connaissances et rapports',pages:['documents','reports']},
   {label:'Ressources',pages:['bi','settings']}
 ];
-const state={page:'assistant',inspectionMode:'live',inspections:[],overview:null,services:null,alerts:[],allAlerts:[],documents:[],reports:[],gallery:[],selectedInspections:new Set(),selectedImageSource:'operateur',commandResult:null,pageNumber:1,sort:{key:'created_at',dir:-1},historyFilters:{},wizardStep:0,toastTimer:null,recorder:null,cameraStream:null,ws:null,liveTimer:null,lastFrame:null,captureCanvas:null,framePending:false,framesDropped:0,paused:false,annotationMode:false,annotationStart:null,correctionBoxes:[],removedDetections:new Set(),selectedDetection:null,currentInspection:null,currentReportId:null,includeNeuDemo:false,analyticsFilters:{since:null,until:null,equipment:null,defect:null},analyticsCharts:[],apiState:'checking',conversation:[]};
+const state={page:'assistant',inspectionMode:'live',inspections:[],overview:null,services:null,alerts:[],allAlerts:[],documents:[],reports:[],gallery:[],selectedInspections:new Set(),selectedImageSource:'operateur',commandResult:null,pageNumber:1,sort:{key:'created_at',dir:-1},historyFilters:{},wizardStep:0,toastTimer:null,recorder:null,cameraStream:null,ws:null,liveTimer:null,lastFrame:null,captureCanvas:null,framePending:false,framesDropped:0,paused:false,annotationMode:false,annotationStart:null,annotationGesture:null,correctionBoxes:[],removedDetections:new Set(),selectedDetection:null,currentInspection:null,currentReportId:null,includeNeuDemo:false,analyticsFilters:{since:null,until:null,equipment:null,defect:null},analyticsCharts:[],apiState:'checking',conversation:[],line:{socket:null,session:null,paused:false,frames:0,verdicts:0,defects:0,trainingCount:0,objectId:null,mode:'idle',previousFrame:null}};
 const $=(selector,root=document)=>root.querySelector(selector);
 const $$=(selector,root=document)=>[...root.querySelectorAll(selector)];
 const nativeFetch=window.fetch.bind(window);
@@ -293,6 +294,16 @@ async function loadGallery(offset=0){
   state.galleryOffset=offset;const q=new URLSearchParams({limit:'24',offset:String(offset)}),term=$('#gallery-query')?.value.trim();if(term)q.set('q',term);
   const result=await api('/gallery?'+q);state.gallery=result.items||[];state.galleryCount=result.count||0
 }
+function refreshWizardGallery(){
+  loadGallery().then(()=>{
+    if(state.page!=='inspect'||state.inspectionMode!=='new'||!$('#gallery-grid'))return;
+    $('#gallery-grid').innerHTML=renderGallery();$('#gallery-count').textContent=num(state.galleryCount)+' images de dataset';
+    $('[data-action="gallery-prev"]').disabled=!state.galleryOffset;
+    $('[data-action="gallery-next"]').disabled=(state.galleryOffset||0)+state.gallery.length>=(state.galleryCount||0)
+  }).catch(error=>{
+    const grid=$('#gallery-grid');if(state.page==='inspect'&&state.inspectionMode==='new'&&grid)grid.innerHTML='<div class="notice warning">Galerie de démonstration indisponible : '+esc(error.message)+'</div>'
+  })
+}
 function renderGallery(){
   if(!state.gallery?.length)return'<div class="empty"><h3>Aucune image pour ce filtre</h3><p>Inventaire visible : MVTec AD, NEU-DET ou images YOLO presents dans data.</p></div>';
   return state.gallery.map(item=>{const u=new URLSearchParams({path:item.path});return'<article class="gallery-card"><img loading="lazy" src="/gallery/thumbnail?'+u.toString()+'" alt="Exemple '+esc(item.name)+'"><div><strong>'+esc(item.name)+'</strong><span>'+esc(item.dataset)+' · '+esc(item.category)+' · '+esc(item.image_type)+'</span>'+badge('Dataset demo','warn')+'<button type="button" class="btn secondary" data-action="gallery-use" data-path="'+esc(item.path)+'" data-name="'+esc(item.name)+'">Utiliser pour cette inspection</button></div></article>'}).join('')
@@ -300,8 +311,15 @@ function renderGallery(){
 async function useGalleryImage(path,name){
   const q=new URLSearchParams({path});const response=await fetch('/gallery/image?'+q);if(!response.ok)throw new Error('Cette image de dataset n est plus disponible.');
   const blob=await response.blob(),file=new File([blob],name,{type:blob.type||'image/jpeg'}),transfer=new DataTransfer();transfer.items.add(file);$('#new-image').files=transfer.files;
-  state.selectedImageSource='dataset_demo';$('#image-source').value='dataset_demo';
+  state.selectedImageSource='dataset_demo';$('#image-source').value='dataset_demo';$('#history-image-choice').value='';
   const preview=$('#image-preview');preview.innerHTML='<img alt="Apercu dataset" style="display:block;max-width:100%;max-height:230px;margin-top:9px;border-radius:10px"><div class="notice warning" style="margin-top:8px">Image de demonstration issue d un dataset; provenance reelle interdite.</div><span class="muted small">'+esc(name)+' · JPEG reduit de galerie.</span>';preview.querySelector('img').src=URL.createObjectURL(blob)
+}
+function setWizardImage(file,source,label){
+  if(!file)return false;const error=validateMediaFile(file,'image');if(error){$('#new-image').value='';$('#image-source').value='operateur';state.selectedImageSource='operateur';$('#image-preview').innerHTML='<div class="notice warning">'+esc(error)+'</div>';updateWizard();notify(error,true);return false}const transfer=new DataTransfer();transfer.items.add(file);$('#new-image').files=transfer.files;$('#image-source').value=source;state.selectedImageSource=source;
+  const preview=$('#image-preview');preview.innerHTML='<img alt="Aperçu de l’image sélectionnée" style="display:block;max-width:100%;max-height:260px;margin-top:9px;border-radius:10px"><div class="muted small" style="margin-top:7px">'+esc(file.name)+' · '+num(file.size)+' octets · '+esc(label)+'</div>';preview.querySelector('img').src=URL.createObjectURL(file);updateWizard()
+}
+async function resumeInspectionImage(id){
+  const response=await fetch('/inspections/'+encodeURIComponent(id)+'/image');if(!response.ok)throw new Error('Image de l’inspection précédente indisponible.');const blob=await response.blob(),file=new File([blob],'inspection-'+id+'.jpg',{type:blob.type||'image/jpeg'});setWizardImage(file,'inspection_history','image reprise de l’inspection #'+id)
 }
 async function renderAssistant(){
   await loadBase();const options=state.inspections.slice(0,100).map(i=>'<option value="'+esc(i.id)+'">#'+esc(i.id)+' ? '+esc(i.equipment||'Equipement non renseigne')+' ? '+esc(i.status||'')+'</option>').join('');
@@ -351,28 +369,92 @@ async function renderSettings(){
     '<section class="panel"><h3>Services et composants</h3>'+serviceRows(c)+'</section><section class="panel"><h3>Base et persistence</h3><div class="config-list" style="margin-top:10px"><div class="config-row"><span>PostgreSQL</span>'+badgeForStatus(c.postgresql?.status||'inconnu')+'</div><div class="config-row"><span>Redis</span>'+badgeForStatus(c.redis?.status||'inconnu')+'</div><div class="config-row"><span>Revision Alembic</span><strong>Selon la migration active</strong></div></div></section></div>'
 }
 async function renderNew(){
-  await loadBase();const equipment=[...new Set(state.inspections.map(i=>i.equipment).filter(Boolean))];await loadGallery();
+  state.wizardStep=0;await loadBase();const defectClasses=new Set(['scratches','inclusion','patches','crazing','pitted_surface','rolled-in_scale']);const equipment=[...new Set([...state.inspections.map(i=>i.equipment).filter(x=>x&&!defectClasses.has(x.toLowerCase())), 'Tapis roulant'])];
   return pageHead('Nouvelle inspection','Parcours guide: contexte, image, voix, puis analyse et revue.')+
     '<div class="grid two"><form id="inspection-wizard" class="panel" enctype="multipart/form-data"><div class="wizard-steps">'+['Contexte','Image','Observation','Verification'].map((x,i)=>'<div class="wizard-step '+(i===0?'current':'')+'" data-wizard-indicator="'+i+'"><b>'+(i+1)+'</b>'+x+'</div>').join('')+'</div><div class="progress"><span id="wizard-progress" style="width:25%"></span></div>'+
-    '<fieldset class="step-content" data-wizard-step="0"><legend>Contexte industriel</legend><div class="field"><label for="new-equipment">Equipement</label><input id="new-equipment" name="equipment_name" list="equipment-options" maxlength="200" placeholder="Pompe P-12"><datalist id="equipment-options">'+equipment.map(x=>'<option value="'+esc(x)+'"></option>').join('')+'</datalist></div><div class="field" style="margin-top:11px"><label for="new-piece">Type de piece</label><select id="new-piece" name="piece_type"><option value="surface_acier">Surface acier · YOLO11</option><option value="metal_nut">Ecrou metallique · PatchCore</option></select></div><div class="field" style="margin-top:11px"><label for="new-provenance">Provenance</label><select id="new-provenance" name="provenance"><option value="non_verifiee">Non verifiee (recommandee)</option><option value="reelle">Reelle declaree par l operateur</option><option value="demo">Demonstration</option><option value="test">Test</option></select><span class="muted small">La declaration n est pas authentifiee par un compte.</span></div></fieldset>'+
-    '<fieldset class="step-content" data-wizard-step="1" hidden><legend>Image de la piece</legend><div class="field"><label for="new-image">Importer une image</label><input id="new-image" name="image" type="file" accept="image/png,image/jpeg,image/webp,image/bmp" required><input id="image-source" type="hidden" name="image_source" value="operateur"></div><p class="muted small">Les images galerie sont des exemples de dataset; elles ne seront jamais enregistrees comme provenance reelle.</p><div id="image-preview"></div><section class="panel" style="margin-top:12px"><div class="panel-head"><div><h3>Galerie de test</h3><p>Images existantes du projet · demonstration seulement · aucune copie des datasets</p></div></div><div class="toolbar"><input id="gallery-query" placeholder="Rechercher fichier, categorie ou dataset"><button type="button" class="btn secondary" data-action="gallery-search">Rechercher</button></div><div class="gallery-grid" id="gallery-grid">'+renderGallery()+'</div><div class="toolbar-right" style="margin-top:9px"><span class="muted small" id="gallery-count">'+num(state.galleryCount||0)+' images correspondantes</span><button type="button" class="btn secondary" data-action="gallery-prev" '+(!state.galleryOffset?'disabled':'')+'>Precedent</button><button type="button" class="btn secondary" data-action="gallery-next" '+((state.galleryOffset||0)+state.gallery.length>=(state.galleryCount||0)?'disabled':'')+'>Suivant</button></div></section></fieldset>'+
+    '<fieldset class="step-content" data-wizard-step="0"><legend>Contexte industriel</legend><div class="field"><label for="new-equipment">Equipement <span aria-hidden="true">*</span></label><input id="new-equipment" name="equipment_name" list="equipment-options" maxlength="200" placeholder="Pompe P-12"><datalist id="equipment-options">'+equipment.map(x=>'<option value="'+esc(x)+'"></option>').join('')+'</datalist></div><div class="field" style="margin-top:11px"><label for="new-piece">Type de piece inspectee <span aria-hidden="true">*</span></label><select id="new-piece" name="piece_type"><option value="surface_acier">Surface acier · YOLO11</option><option value="metal_nut">Ecrou metallique · PatchCore</option></select></div><div id="equipment-model-note" class="notice warning" style="margin-top:10px" hidden>Le tapis roulant est enregistré comme équipement, mais aucun modèle dédié n’est entraîné pour ses défauts. Choisissez uniquement un type de pièce compatible avec le modèle disponible; le résultat reste à vérifier par un technicien.</div><div class="field" style="margin-top:11px"><label for="new-provenance">Provenance de l image</label><select id="new-provenance" name="provenance"><option value="non_verifiee">Non vérifiée</option><option value="reelle">Inspection réelle déclarée</option><option value="demo">Démonstration</option><option value="test">Test</option></select><span class="muted small">Cette déclaration n’est pas authentifiée par un compte.</span></div><div class="field" style="margin-top:11px"><label for="new-description">Informations complémentaires</label><textarea id="new-description" name="description" maxlength="2000" placeholder="Ligne, lot, observation utile…"></textarea></div></fieldset>'+
+    '<fieldset class="step-content" data-wizard-step="1" hidden><legend>Choisir l image</legend><div class="grid three"><label class="panel image-choice"><strong>Prendre une photo</strong><span class="muted small">Ouvre la caméra de cet appareil.</span><input id="new-image-camera" type="file" accept="image/*" capture="environment"></label><label class="panel image-choice"><strong>Choisir une image</strong><span class="muted small">Depuis la bibliothèque de fichiers.</span><input id="new-image-library" type="file" accept="image/png,image/jpeg,image/webp,image/bmp"></label><div class="panel image-choice"><strong>Reprendre une inspection</strong><span class="muted small">Réutilise une image déjà enregistrée.</span><select id="history-image-choice"><option value="">Choisir une inspection récente</option>'+state.inspections.slice(0,30).map(i=>'<option value="'+esc(i.id)+'">#'+esc(i.id)+' · '+esc(i.equipment||'Équipement non renseigné')+' · '+esc(dateFmt(i.created_at))+'</option>').join('')+'</select></div></div><input id="new-image" name="image" type="file" accept="image/png,image/jpeg,image/webp,image/bmp" hidden><input id="image-source" type="hidden" name="image_source" value="operateur"><div id="image-preview" class="panel" style="margin-top:12px"><span class="muted">Aucune image sélectionnée.</span></div><p class="muted small">Les images de dataset sont identifiées comme démonstrations et restent distinctes des inspections réelles.</p><details class="panel" style="margin-top:12px"><summary>Images d’entraînement et de démonstration</summary><p class="muted small">Cette galerie contient des exemples de dataset. Elle ne représente pas l’historique des inspections.</p><div class="toolbar"><input id="gallery-query" placeholder="Rechercher fichier, catégorie ou dataset"><button type="button" class="btn secondary" data-action="gallery-search">Rechercher</button></div><div class="gallery-grid" id="gallery-grid">'+renderGallery()+'</div><div class="toolbar-right" style="margin-top:9px"><span class="muted small" id="gallery-count">'+num(state.galleryCount||0)+' images de dataset</span><button type="button" class="btn secondary" data-action="gallery-prev" '+(!state.galleryOffset?'disabled':'')+'>Précédent</button><button type="button" class="btn secondary" data-action="gallery-next" '+((state.galleryOffset||0)+state.gallery.length>=(state.galleryCount||0)?'disabled':'')+'>Suivant</button></div></details></fieldset>'+
     '<fieldset class="step-content" data-wizard-step="2" hidden><legend>Observation vocale</legend><div class="field"><label for="new-audio">Importer un enregistrement</label><input id="new-audio" name="audio" type="file" accept="audio/wav,audio/mpeg,audio/mp4,audio/flac,audio/ogg,audio/webm,audio/aac"></div><div class="toolbar"><button type="button" class="btn secondary" data-action="record-audio" data-input="new-audio" data-status="new-record-status">Enregistrer</button><button type="button" class="btn secondary" data-action="voice-pause" disabled>Pause</button><button type="button" class="btn secondary" data-action="voice-resume" disabled>Reprendre</button><button type="button" class="btn danger" data-action="voice-delete" data-input="new-audio" disabled>Supprimer l audio</button><span id="new-record-status" class="muted small">Aucun audio envoye</span></div><audio id="new-audio-preview" controls hidden style="width:100%;margin-top:9px"></audio><p class="muted small">La transcription et les commandes seront affichees apres reception reelle du fichier. Exemple de commande :</p><ul><li>« Cherche les rayures sur la partie gauche » — YOLO11, classe compatible, confirmation avant inférence.</li><li>« Cherche la corrosion près de la soudure » — refus: classe non supportee et soudure non localisee.</li></ul></fieldset>'+
     '<div class="panel" style="margin-top:12px"><h3>Tester une commande textuelle</h3><p class="muted small">Test du parseur seulement; aucune inference n est lancee.</p><textarea id="voice-test-phrase" maxlength="500" placeholder="Exemple: Cherche les rayures sur la partie gauche"></textarea><div class="toolbar" style="margin-top:7px"><button type="button" class="btn secondary" data-action="voice-example" data-phrase="Cherche les rayures sur la partie gauche">Charger un exemple</button><button type="button" class="btn secondary" data-action="voice-parse-test">Tester la phrase</button></div><div id="voice-test-result"></div></div></fieldset>'+
-    '<fieldset class="step-content" data-wizard-step="3" hidden><legend>Verification</legend><div id="wizard-summary" class="config-list"></div><div class="notice warning" style="margin-top:10px">'+icon('alert')+'L analyse prepare un rapport brouillon. Le technicien doit relire et valider le rapport.</div></fieldset>'+
+    '<fieldset class="step-content" data-wizard-step="3" hidden><legend>Vérification</legend><div id="wizard-summary" class="config-list"></div><div class="notice warning" style="margin-top:10px">'+icon('alert')+'L’analyse prépare un rapport brouillon. Le technicien doit relire et valider le rapport.</div></fieldset>'+
     '<div class="toolbar-right" style="margin-top:17px"><button type="button" class="btn secondary" data-action="wizard-back">Retour</button><span id="wizard-step-label" class="muted small">Etape 1 sur 4</span><button type="button" class="btn" data-action="wizard-next">Continuer '+icon('arrow')+'</button><button type="submit" class="btn accent" id="wizard-submit" hidden>Analyser l inspection</button></div><div id="new-result" style="margin-top:14px"></div></form>'+
     '<aside class="stack"><section class="panel"><div class="panel-head"><div><h3>Services disponibles</h3><p>Etat retourne par l API</p></div></div>'+serviceRows(state.services?.components||{})+'</section><section class="panel"><h3>Validation humaine</h3><p class="muted small">Les scores YOLO et PatchCore ne sont pas des probabilites de gravite. Examinez contradictions, incertitudes et sources avant toute action.</p></section></aside></div>'
+}
+const MEDIA_RULES={
+  image:{extensions:new Set(['.jpg','.jpeg','.png','.webp','.bmp']),maxBytes:20*1024*1024,label:'image'},
+  audio:{extensions:new Set(['.wav','.mp3','.m4a','.mp4','.flac','.ogg','.opus','.webm','.aac']),maxBytes:25*1024*1024,label:'audio'}
+};
+function validateMediaFile(file,kind){
+  if(!file)return 'Choisissez un fichier '+MEDIA_RULES[kind].label+'.';
+  const rule=MEDIA_RULES[kind],extension='.'+(file.name.split('.').pop()||'').toLowerCase();
+  if(!rule.extensions.has(extension))return 'Format '+rule.label+' non pris en charge. Formats acceptés : '+[...rule.extensions].join(', ')+'.';
+  if(!file.size)return 'Le fichier '+rule.label+' est vide.';
+  if(file.size>rule.maxBytes)return 'Le fichier '+rule.label+' dépasse la limite de '+(rule.maxBytes/1024/1024)+' Mio.';
+  return ''
+}
+function setAudioSelection(inputId){
+  const input=$('#'+inputId),file=input?.files?.[0],isLive=inputId==='live-audio',status=$('#'+(isLive?'live-record-status':'new-record-status')),
+    nameNode=$('#'+(isLive?'live-audio-file-name':'new-audio-file-name')),preview=$('#'+inputId+'-preview'),transcribe=$('[data-action="transcribe-audio"][data-input="'+inputId+'"]');
+  if(!file){if(nameNode)nameNode.textContent='Aucun fichier sélectionné.';if(transcribe)transcribe.disabled=true;return false}
+  const error=validateMediaFile(file,'audio');
+  if(error){input.value='';if(nameNode)nameNode.textContent=error;if(status)status.textContent=error;if(preview){preview.pause?.();preview.removeAttribute('src');preview.hidden=true}if(transcribe)transcribe.disabled=true;notify(error,true);return false}
+  if(nameNode)nameNode.textContent=file.name+' · '+num(file.size)+' octets';
+  if(status)status.textContent='Fichier audio prêt · '+file.name;
+  if(preview){if(preview.dataset.objectUrl)URL.revokeObjectURL(preview.dataset.objectUrl);preview.dataset.objectUrl=URL.createObjectURL(file);preview.src=preview.dataset.objectUrl;preview.hidden=false}
+  if(transcribe)transcribe.disabled=false;
+  $$('[data-action="voice-delete"][data-input="'+inputId+'"]').forEach(button=>button.disabled=false);
+  return true
+}
+function mountWizardAudioActions(){
+  const input=$('#new-audio');if(!input)return;
+  input.hidden=true;input.accept='audio/wav,audio/mpeg,audio/mp4,audio/flac,audio/ogg,audio/webm,audio/aac,audio/opus';
+  if(!$('#new-audio-file-name'))input.insertAdjacentHTML('beforebegin','<button type="button" class="btn secondary" data-action="choose-audio-file" data-input="new-audio">Choisir un fichier audio</button><span id="new-audio-file-name" class="muted small">Aucun fichier sélectionné.</span>');
+  const toolbar=input.parentElement?.nextElementSibling;
+  if(toolbar&&!toolbar.querySelector('[data-action="transcribe-audio"]'))toolbar.insertAdjacentHTML('beforeend','<button type="button" class="btn secondary" data-action="transcribe-audio" data-input="new-audio" data-result="new-audio-transcription" disabled>Transcrire l’audio seul</button>');
+  const preview=$('#new-audio-preview');if(preview&&!$('#new-audio-transcription'))preview.insertAdjacentHTML('afterend','<div id="new-audio-transcription" class="media-result" aria-live="polite"></div>')
+}
+function renderLiveMediaActions(){
+  return '<section class="grid two" style="margin-top:14px"><section class="panel"><h3>Analyser une image importée</h3><p class="muted small">Cette action envoie le fichier choisi au modèle. Elle ne remplace ni ne simule le flux caméra en direct.</p><button type="button" class="btn secondary" data-action="choose-live-image">Importer une image</button><input id="live-image" type="file" accept="image/png,image/jpeg,image/webp,image/bmp" hidden><div id="live-image-preview" class="media-preview" aria-live="polite"><span class="muted small">Aucune image sélectionnée.</span></div><button type="button" class="btn accent" data-action="analyze-live-image" disabled>Analyser l’image</button><div id="live-image-result" class="media-result" aria-live="polite"></div></section><section class="panel"><h3>Fichier audio</h3><p class="muted small">Transcrivez un audio seul ou joignez-le à une image importée.</p><button type="button" class="btn secondary" data-action="choose-audio-file" data-input="live-audio">Choisir un fichier audio</button><span id="live-audio-file-name" class="muted small" style="display:block;margin-top:8px">Aucun fichier sélectionné.</span><button type="button" class="btn secondary" style="margin-top:10px" data-action="transcribe-audio" data-input="live-audio" data-result="live-audio-result" disabled>Transcrire l’audio seul</button><div id="live-audio-result" class="media-result" aria-live="polite"></div></section></section>'
+}
+function setLiveImageSelection(input){
+  const file=input.files?.[0],preview=$('#live-image-preview'),analyze=$('[data-action="analyze-live-image"]');
+  if(!file){if(preview)preview.innerHTML='<span class="muted small">Aucune image sélectionnée.</span>';if(analyze)analyze.disabled=true;return false}
+  const error=validateMediaFile(file,'image');
+  if(error){input.value='';preview.innerHTML='<div class="notice warning">'+esc(error)+'</div>';analyze.disabled=true;notify(error,true);return false}
+  if(preview.dataset.objectUrl)URL.revokeObjectURL(preview.dataset.objectUrl);
+  preview.dataset.objectUrl=URL.createObjectURL(file);
+  preview.innerHTML='<img alt="Aperçu de l’image importée" src="'+esc(preview.dataset.objectUrl)+'"><p class="muted small">'+esc(file.name)+' · '+num(file.size)+' octets</p>';
+  analyze.disabled=false;$('#live-image-result').replaceChildren();return true
+}
+async function transcribeAudioInput(inputId,resultId,button){
+  const input=$('#'+inputId),file=input?.files?.[0],resultNode=$('#'+resultId),error=validateMediaFile(file,'audio');
+  if(error){if(resultNode)resultNode.innerHTML='<div class="notice warning">'+esc(error)+'</div>';notify(error,true);return}
+  const original=button.textContent;button.disabled=true;button.textContent='Transcription en cours…';
+  resultNode.innerHTML='<p class="muted small" role="status">Envoi au service de transcription…</p>';
+  try{
+    const payload=new FormData();payload.append('audio',file,file.name);
+    const response=await api('/transcriptions',{method:'POST',body:payload});
+    resultNode.innerHTML='<section class="notice"><strong>Résultat retourné par le backend</strong><p>'+esc(response.texte||'Le backend a retourné une transcription vide.')+'</p><p class="muted small">Statut : '+esc(response.statut||'non fourni')+(response.commande?.action?' · commande extraite : '+esc(response.commande.action):'')+'</p></section>'
+  }catch(err){
+    const detail=err.status===400?'Fichier audio invalide.':err.status===413?'Le fichier audio dépasse la limite du backend.':err.status===415?'Format audio refusé par le backend.':err.status===503?'Service de transcription ou modèle local indisponible.':err.status?'Erreur API HTTP '+err.status+'.':'Backend inaccessible.';
+    resultNode.innerHTML='<div class="notice warning"><strong>'+esc(detail)+'</strong><br>'+esc(err.message)+'</div>'
+  }finally{button.disabled=false;button.textContent=original}
 }
 function updateWizard(){
   $$('.step-content').forEach(x=>x.hidden=Number(x.dataset.wizardStep)!==state.wizardStep);
   $$('.wizard-step').forEach(x=>{const n=Number(x.dataset.wizardIndicator);x.classList.toggle('current',n===state.wizardStep);x.classList.toggle('done',n<state.wizardStep)});
   $('#wizard-progress').style.width=((state.wizardStep+1)*25)+'%';$('#wizard-step-label').textContent='Etape '+(state.wizardStep+1)+' sur 4';
-  $('[data-action="wizard-back"]').disabled=state.wizardStep===0;$('[data-action="wizard-next"]').hidden=state.wizardStep===3;$('#wizard-submit').hidden=state.wizardStep!==3;
-  if(state.wizardStep===3){const f=$('#inspection-wizard'),items=[['Equipement',f.elements.equipment_name.value||'Non renseigne'],['Piece',f.elements.piece_type.selectedOptions[0].textContent],['Image',f.elements.image.files[0]?.name||'Absente'],['Audio',f.elements.audio.files[0]?.name||'Sans note vocale'],['Provenance',f.elements.provenance.selectedOptions[0].textContent]];$('#wizard-summary').innerHTML=items.map(([k,v])=>'<div class="config-row"><span>'+esc(k)+'</span><strong>'+esc(v)+'</strong></div>').join('')}
+  $('[data-action="wizard-back"]').disabled=state.wizardStep===0;$('[data-action="wizard-next"]').hidden=state.wizardStep===3;const form=$('#inspection-wizard'),image=form.elements.image.files[0],canAnalyze=Boolean(form.elements.equipment_name.value.trim()&&image&&!validateMediaFile(image,'image'));$('#wizard-submit').hidden=state.wizardStep!==3||!canAnalyze;$('#wizard-submit').disabled=!canAnalyze||$('#wizard-submit').dataset.submitting==='true';
+  if(state.wizardStep===3){const items=[['Equipement',form.elements.equipment_name.value||'Non renseigné'],['Pièce inspectée',form.elements.piece_type.selectedOptions[0].textContent],['Image',image?.name||'Absente'],['Audio',form.elements.audio.files[0]?.name||'Aucun'],['Provenance',form.elements.provenance.selectedOptions[0].textContent],['Observation',form.elements.description.value||'Aucune']];$('#wizard-summary').innerHTML=items.map(([k,v])=>'<div class="config-row"><span>'+esc(k)+'</span><strong>'+esc(v)+'</strong></div>').join('')}
 }
 async function submitInspection(form){
-  const b=$('#wizard-submit');b.disabled=true;b.textContent='Analyse en cours...';
-  try{const payload=new FormData(form);if(!form.elements.audio.files.length)payload.delete('audio');const r=await api('/inspections',{method:'POST',body:payload}),command=r.detections?.fusion?.commande_vocale_executeur;state.commandResult={inspectionId:r.id,transcription:r.transcript,command};$('#new-result').innerHTML='<div class="notice">'+icon('check')+'Inspection #'+esc(r.id)+' enregistree. '+esc(r.image_source==='dataset_demo'?'Image de demonstration conservee comme telle.':'Image operateur recue.')+'</div>'+renderVoiceFeedback(r)+'<button type="button" class="btn secondary" style="margin-top:9px" data-action="open-inspection" data-id="'+esc(r.id)+'">Consulter le rapport brouillon</button>';notify('Inspection enregistree.');await loadBase(true)}
-  catch(err){$('#new-result').innerHTML='<div class="notice warning">'+icon('alert')+'Inspection ou traitement vocal impossible : '+esc(err.message||'erreur inconnue')+'. Verifiez le fichier audio, le modele local et les details du service.</div>';notify(err.message,true)}finally{b.disabled=false;b.textContent='Analyser l inspection'}
+  const image=form.elements.image.files[0],audio=form.elements.audio.files[0],imageError=validateMediaFile(image,'image'),audioError=audio?validateMediaFile(audio,'audio'):'';
+  if(!form.elements.equipment_name.value.trim()||imageError||audioError){const message=!form.elements.equipment_name.value.trim()?'Renseignez l’équipement.':imageError||audioError;$('#new-result').innerHTML='<div class="notice warning">'+esc(message)+'</div>';updateWizard();notify(message,true);return}
+  const b=$('#wizard-submit');b.disabled=true;b.dataset.submitting='true';b.textContent='Analyse en cours…';$('#new-result').innerHTML='<p class="muted small" role="status">Envoi de l’image'+(audio?' et de l’audio':'')+' au backend pour analyse réelle…</p>';
+  let inspectionId=null;
+  try{const payload=new FormData(form);if(!audio)payload.delete('audio');const r=await api('/inspections',{method:'POST',body:payload});inspectionId=r.id;$('#new-result').innerHTML='<div class="notice">Inspection #'+esc(r.id)+' enregistrée. Chargement du résultat réel retourné par le backend…</div>';await loadBase(true);await showInspection(r.id)}
+  catch(err){const detail=err.status===400?'Le fichier fourni est invalide.':err.status===413?'Un fichier dépasse la limite de taille.':err.status===415?'Le format de fichier est refusé.':err.status===422?'Les champs ou formats ont été refusés par le backend.':err.status===503?'Un service requis (modèle ou transcription) est indisponible.':err.status?'Erreur API HTTP '+err.status+'.':'Backend inaccessible.';$('#new-result').innerHTML='<div class="notice warning"><strong>'+esc(inspectionId?'Inspection enregistrée, mais détail impossible à charger.':detail)+'</strong><br>'+esc(err.message||'Erreur inconnue.')+'</div>';notify(err.message,true)}
+  finally{delete b.dataset.submitting;b.textContent='Analyser l’inspection';updateWizard()}
 }
 function renderVoiceFeedback(result){
   if(!result.voice)return '<p class="muted small">Aucun audio n a ete envoye; aucune transcription n est disponible.</p>';
@@ -392,6 +474,235 @@ async function renderLive(){
     '<section class="panel"><h3>Capture officielle</h3><p class="muted small">La capture lance le pipeline d inspection et la persistance.</p><div class="field"><label for="live-equipment">Equipement</label><input id="live-equipment" list="live-equipment-options" placeholder="Nom ou identifiant"><datalist id="live-equipment-options">'+names.map(x=>'<option>'+esc(x)+'</option>').join('')+'</datalist></div><div class="field" style="margin-top:8px"><label for="live-piece">Pipeline</label><select id="live-piece"><option value="surface_acier">YOLO11 · surface acier</option><option value="metal_nut">PatchCore · ecrou</option></select></div><div class="field" style="margin-top:8px"><label for="live-provenance">Provenance</label><select id="live-provenance"><option value="non_verifiee">Non verifiee</option><option value="reelle">Reelle declaree</option><option value="demo">Demo</option><option value="test">Test</option></select></div><button class="btn accent" data-action="camera-capture" disabled>Capturer et analyser</button></section>'+
     '<section class="panel"><h3>Observation vocale</h3><p class="muted small">Note transcrite localement lors de la capture.</p><button class="btn secondary" data-action="record-audio" data-input="live-audio" data-status="live-record-status">'+icon('mic')+'Enregistrer</button><span id="live-record-status" class="muted small">Micro inactif</span><input id="live-audio" type="file" accept="audio/webm,audio/wav,audio/ogg,audio/mp4" hidden><audio id="live-audio-preview" controls hidden style="width:100%;margin-top:8px"></audio></section></aside></div>'+
     '<section class="panel" style="margin-top:14px"><div class="panel-head"><div><h3>Dernier resultat</h3><p>Bounding boxes de YOLO11 ONNX lorsqu il est disponible.</p></div></div><div id="live-detections" class="muted small">Aucune frame traitee.</div></section>'
+}
+async function renderLine(){
+  await loadBase();
+  state.line.trainingCount ??= 0;
+  state.line.captures ??= [];
+  let objectOptions = "";
+  try {
+    const result = await api("/patchcore/objects");
+    objectOptions = (result.objects || []).map(item =>
+      '<option value="' + esc(item.object_id) + '">' + esc(item.name) +
+      ' - seuil ' + esc(Number(item.threshold).toFixed(3)) + '</option>'
+    ).join("");
+  } catch {}
+  return pageHead("Ligne d’inspection", "Une station mobile, une image réelle par pièce et un verdict PatchCore traçable.") +
+    '<section class="line-stage panel">' +
+      '<header class="line-stage-head"><div><span class="eyebrow">VISTARA INDUSTRIA - CONTROLE QUALITE</span><h2 id="line-status">En attente d’une source caméra</h2><p id="line-substatus">Connectez un téléphone pour afficher son flux JPEG réel sur cette station.</p></div>' +
+      '<div class="line-stage-actions"><span class="line-state-pill"><i></i><span id="line-pipeline-badge">Mod\u00e8le non sélectionné</span></span><button class="btn" data-action="line-connect-phone">Connecter mon téléphone</button><button class="btn secondary" data-action="line-pause" disabled>Pause</button><button class="btn danger" data-action="line-disconnect-phone" disabled>Arrêter le flux</button></div></header>' +
+      '<div class="line-caméra-strip"><div class="line-caméra-scréén"><img id="line-live-preview" alt="Flux caméra réel du téléphone" hidden><img id="line-ghost-frame" alt="Image précédente, cadre fantôme" hidden><span id="line-live-empty">Aperçu en attente du téléphone</span><span class="line-live-label">CAMERA MOBILE - JPEG / 3 FPS</span></div><div class="line-caméra-readout"><span class="eyebrow">ACQUISITION</span><strong id="line-frame-count">0</strong><span>images reçues</span><div class="line-readout-rule"></div><strong id="line-verdict-count">0</strong><span>analyses réelles</span><div class="line-readout-rule"></div><strong id="line-defect-count">0</strong><span>anomalies signalées</span><button class="btn ghost" data-action="line-ghost-toggle" hidden>Cadre fantôme désactivé</button></div></div>' +
+      '<div class="line-factory"><div class="line-zone-labels"><span><b>01</b> Alimentation</span><span><b>02</b> Capture optique</span><span><b>03</b> Analyse PatchCore</span><span><b>04</b> Sortie contrôlée</span></div>' +
+        '<div class="line-gantry"><span class="line-gantry-top"><i></i> PORTIQUE DE SCAN</span><span class="line-gantry-leg left"></span><span class="line-gantry-leg right"></span><span class="line-scan-beam"></span></div>' +
+        '<div class="line-track"><div class="line-track-surface"><div class="line-rollers" aria-hidden="true"></div><div class="line-captured-pieces" id="line-captured-pieces"><p id="line-captured-empty">Les pièces apparaissent ici après une capture réelle depuis le téléphone.</p></div></div><div class="line-rail top"></div><div class="line-rail bottom"></div><div class="line-track-foot foot-left"></div><div class="line-track-foot foot-right"></div></div>' +
+        '<div class="line-flow-foot"><span>ENTRÉE - pièce observée</span><span>Controle séquentiel - une inférence - la fois</span><span>SORTIE - conforme / revue requise</span></div></div></section>' +
+    '<section class="line-selection-card panel"><div class="line-selection-copy"><span class="eyebrow">PIECE DE LA LIGNE</span><h3>Inspection active</h3><p id="line-model-note">' + (objectOptions ? "Chaque objet utilise sa mémoire PatchCore et son seuil dédiés." : "Aucune mémoire PatchCore dédiée n’est encore disponible.") + '</p></div><label class="field">Mémoire de référence<select id="line-object"><option value="">Choisir une pièce entraînée</option>' + objectOptions + '</select></label><div class="line-selection-actions"><button class="btn accent" data-action="line-inspect" disabled>Demarrer l’inspection</button><button class="btn secondary" data-action="line-capture" disabled>Capturer la pièce</button><button class="btn danger" data-action="line-stop" disabled>Arrêter</button></div></section>' +
+    '<div class="line-workbench"><section class="panel"><div class="panel-head"><div><span class="eyebrow">MÉMOIRE D’OBJET</span><h3>Apprentissage progressif</h3></div><span class="badge neutral">1 - 20 photos</span></div><p class="muted small">Une photo nette suffit pour créer une première mémoire. Ajoutez les photos progressivement; la 21e est refusée.</p><label class="field">Nom de la pièce<input id="line-training-name" maxlength="80" placeholder="Clou galvanisé"></label><div class="line-training-preview" id="line-training-preview"><span>Le flux réel du téléphone apparaîtra ici.</span></div><div class="line-training-actions"><button id="line-training-start" class="btn secondary" data-action="line-training-start" disabled>Creer l’échantillon</button><button id="line-training-keep" class="btn secondary" data-action="line-training-keep" disabled>Garder la photo</button><button id="line-training-finish" class="btn accent" data-action="line-training-finish" disabled>Lancer le test</button><strong id="line-training-count">0 / 20 - 20 restantes</strong></div><p class="muted small" id="line-training-status">En attente du téléphone.</p></section>' +
+    '<section class="panel"><div class="panel-head"><div><span class="eyebrow">ANALYSE REELLE</span><h3>Verdict et zone inspectée</h3></div><strong id="line-last-verdict">Aucune analyse</strong></div><div class="line-result"><img id="line-heatmap" alt="Carte de chaleur réelle PatchCore" hidden><div id="line-result-copy" class="muted small">Choisissez une mémoire entraînée, puis démarrez l’inspection.</div></div><div id="line-human-review" hidden style="margin-top:14px"><p class="muted small">La revue humaine est enregistrée - côté du verdict modèle.</p><div class="toolbar"><button class="btn secondary" data-action="line-human-mode">Humain contre IA</button><button class="btn secondary" data-action="line-human-normal" hidden>Humain : normale</button><button class="btn secondary" data-action="line-human-anomaly" hidden>Humain : anomalie</button><button class="btn danger" data-action="line-false-alert" hidden>Fausse alerte</button></div><span id="line-human-status" class="muted small"></span></div></section></div>' +
+    '<section class="panel line-capture-log"><div class="panel-head"><div><span class="eyebrow">PIECES CAPTUREES</span><h3>Historique de cette session</h3></div><span class="muted small">Photos et verdicts persistées dans la base de données</span></div><div class="line-capture-list" id="line-capture-list"><p class="muted small">Aucune pièce capturée dans cette session.</p></div></section>';
+}
+function lineConnectModal(){
+  $("#modal-title").textContent = "Connecter mon téléphone";
+  $("#modal-body").innerHTML =
+    '<section class="panel"><p>Scannez le QR code avec votre téléphone. Cloudflare Quick Tunnel fournit une URL HTTPS publique variable; aucun certificat ne doit etre installé sur le téléphone. En mode LAN, les deux appareils doivent etre sur le même réseau.</p>' +
+    '<label class="field">IPv4 du PC <span class="muted small">(mode LAN uniquement)</span><input id="line-phone-host" inputmode="decimal" placeholder="ex. 192.168.137.1" autocomplete="off"></label>' +
+    '<div class="toolbar" style="margin-top:12px"><button class="btn accent" data-action="line-create-session">Creer le QR code - valable 15 min</button></div>' +
+    '<div id="line-qr-result" aria-live="polite"></div></section>';
+  $("#modal").showModal();
+}
+function renderLineCaptures(captures = state.line.captures || []){
+  state.line.captures = captures;
+  const host = $("#line-capture-list"), belt = $("#line-captured-pieces"), empty = $("#line-captured-empty");
+  if (!host || !belt) return;
+  if (!captures.length) {
+    host.innerHTML = '<p class="muted small">Aucune pièce capturée dans cette session.</p>';
+    if (empty) empty.hidden = false;
+    belt.querySelectorAll(".line-captured-piece").forEach(node => node.remove());
+    return;
+  }
+  host.innerHTML = captures.map(item =>
+    '<article class="line-capture-row"><img src="' + esc(item.image_url) + '" alt="Capture réelle de ' + esc(item.object_name) + '">' +
+    '<div><strong>#' + esc(item.inspection_id) + ' - ' + esc(item.object_name) + '</strong><span>' +
+    esc(item.verdict === "anomaly" ? "Anomalie signalée" : "Aspect conforme") + ' - score ' +
+    esc(Number(item.score).toFixed(4)) + ' - seuil ' + esc(Number(item.threshold).toFixed(4)) +
+    '</span></div></article>'
+  ).join("");
+  belt.querySelectorAll(".line-captured-piece").forEach(node => node.remove());
+  if (empty) empty.hidden = true;
+  captures.slice(-8).forEach((item, index, recent) => {
+    const card = document.createElement("article");
+    card.className = "line-captured-piece " + (item.verdict === "anomaly" ? "is-anomaly" : "is-normal");
+    card.style.setProperty("--piece-position", String(index));
+    card.innerHTML = '<img src="' + esc(item.image_url) + '" alt="Piece réelle ' + esc(item.object_name) + '">' +
+      '<span class="line-piece-name">' + esc(item.object_name) + '</span><span class="line-piece-verdict">' +
+      esc(item.verdict === "anomaly" ? "REVUE" : "CONFORME") + '</span>';
+    belt.append(card);
+  });
+}
+async function refreshLineCaptures(){
+  if (!state.line.session?.token) return;
+  try {
+    const result = await api("/mobile/sessions/" + encodeURIComponent(state.line.session.token) + "/captures");
+    renderLineCaptures(result.captures || []);
+  } catch (error) {
+    if (error.status !== 410) notify("Historique des captures indisponible : " + error.message, true);
+  }
+}
+function connectLineControl(token){
+  const protocol = location.protocol === "https:" ? "wss" : "ws";
+  const socket = new WebSocket(protocol + "://" + location.host + "/ws/mobile/control/" + token);
+  state.line.socket = socket;
+  socket.binaryType = "blob";
+  socket.onopen = () => {
+    state.line.mode = "preview";
+    $("#line-status").textContent = "Session PC connectée - en attente du téléphone";
+    $("#line-substatus").textContent = "Invitation temporaire; flux plafonné - 3 images JPEG/s.";
+    refreshLineCaptures();
+  };
+  socket.onmessage = event => {
+    if (event.data instanceof Blob) {
+      const image = $("#line-live-preview"), empty = $("#line-live-empty");
+      if (!image) return;
+      const ghost = $("#line-ghost-frame");
+      if (image.dataset.url && ghost) {
+        if (ghost.dataset.url) URL.revokeObjectURL(ghost.dataset.url);
+        ghost.dataset.url = image.dataset.url;
+        ghost.src = image.dataset.url;
+        image.dataset.url = "";
+      }
+      if (image.dataset.url) URL.revokeObjectURL(image.dataset.url);
+      const url = URL.createObjectURL(event.data);
+      image.src = url; image.dataset.url = url; image.hidden = false;
+      if (empty) empty.hidden = true;
+      state.line.frames++;
+      $("#line-frame-count").textContent = num(state.line.frames);
+      const preview = $("#line-training-preview");
+      if (preview) preview.innerHTML = '<img src="' + url + '" alt="Image actuelle du flux téléphone"><span>Image actuelle - non conservée</span>';
+      $("#line-training-start").disabled = false;
+      $("#line-training-keep").disabled = state.line.mode !== "training" || state.line.trainingCount >= 20;
+      return;
+    }
+    let message = {};
+    try { message = JSON.parse(event.data); } catch { return; }
+    if (message.type === "ready") {
+      $("#line-status").textContent = "Session PC connectée";
+      state.line.frames = message.frames || 0;
+      $("#line-frame-count").textContent = num(state.line.frames);
+    }
+    if (message.type === "phone_connected") {
+      $("#line-status").textContent = "Telephone connecté - flux prêt";
+      $("#line-substatus").textContent = "Le PC reçoit les images caméra JPEG du téléphone - 3 images/s.";
+      $('[data-action="line-pause"]').disabled = false;
+      $("#line-training-start").disabled = false;
+    }
+    if (message.type === "phone_disconnected") {
+      state.line.capturePending = false;
+      $('[data-action="line-capture"]').disabled = true;
+      $("#line-status").textContent = "Telephone déconnecté";
+      $("#line-substatus").textContent = "Le flux est fermé. Reconnectéz la caméra depuis le téléphone.";
+    }
+    if (message.type === "paused") {
+      state.line.paused = message.paused;
+      $("#line-status").textContent = message.paused ? "Ligne en pause" : "Flux actif";
+      $(".line-stage")?.classList.toggle("is-paused", message.paused);
+    }
+    if (message.type === "training_started") {
+      state.line.mode = "training"; state.line.trainingCount = 0;
+      $("#line-training-count").textContent = "0 / 20 - 20 restantes";
+      $("#line-training-status").textContent = "échantillon créé pour " + message.name + ". Gardez une ou plusieurs images nettes.";
+      $("#line-training-keep").disabled = false;
+      $("#line-training-finish").disabled = true;
+    }
+    if (message.type === "training_progress") {
+      state.line.trainingCount = message.count;
+      $("#line-training-count").textContent = message.count + " / 20 - " + (20 - message.count) + " restantes";
+      $("#line-training-finish").disabled = message.count < 1;
+      $("#line-training-status").textContent = "Photo " + message.count + "/20 acceptée - netteté " +
+        message.quality.focus_score + " - luminosité " + message.quality.brightness;
+      $("#line-training-keep").disabled = message.count >= 20;
+    }
+    if (message.type === "photo_rejected") {
+      $("#line-training-status").textContent = "Photo refusée : " + message.reason +
+        (message.focus_score == null ? "" : " - netteté " + message.focus_score + " - luminosité " + message.brightness);
+    }
+    if (message.type === "training_complete") {
+      state.line.mode = "preview"; state.line.objectId = message.object.object_id;
+      $("#line-pipeline-badge").textContent = "PatchCore - " + message.object.name;
+      $("#line-training-status").textContent = "Mémoire enregistrée - " + message.object.memory_photos +
+        " photo(s) - seuil " + Number(message.object.threshold).toFixed(4) +
+        " - " + message.object.threshold_method;
+      $("#line-training-finish").disabled = true;
+      refreshLineObjects(message.object.object_id);
+    }
+    if (message.type === "inspection_started") {
+      state.line.mode = "inspect"; state.line.objectId = message.object_id;
+      $("#line-status").textContent = "Inspection active - verdicts PatchCore réels";
+      $("#line-pipeline-badge").textContent = "PatchCore - " + $("#line-object").selectedOptions[0].textContent;
+      $('[data-action="line-capture"]').disabled = false;
+      $('[data-action="line-stop"]').disabled = false;
+    }
+    if (message.type === "inspection_result") {
+      state.line.verdicts = message.verdicts; state.line.defects = message.defects; state.line.lastResult = message;
+      $("#line-verdict-count").textContent = num(message.verdicts);
+      $("#line-defect-count").textContent = num(message.defects);
+      $("#line-last-verdict").textContent = message.verdict === "anomaly" ? "Anomalie signalée" : "Aspect conforme";
+      $("#line-last-verdict").className = message.verdict === "anomaly" ? "line-verdict-alert" : "line-verdict-ok";
+      $("#line-result-copy").innerHTML = "<strong>Piece :</strong> " + esc(message.object_name) +
+        "<br><strong>Score PatchCore :</strong> " + Number(message.score).toFixed(4) +
+        "<br><strong>Seuil initial :</strong> " + Number(message.threshold).toFixed(4) +
+        '<br><span class="muted small">Verdict du modèle; une revue humaine reste nécessaire.</span>';
+      const heat = $("#line-heatmap");
+      heat.src = "data:image/png;base64," + message.heatmap; heat.hidden = false;
+      $("#line-human-review").hidden = false;
+      $('[data-action="line-false-alert"]').hidden = message.verdict !== "anomaly";
+      $("#line-status").textContent = message.verdict === "anomaly" ? "Anomalie - contrôler" : "Piece conforme au seuil appris";
+      const ghost = $('[data-action="line-ghost-toggle"]');
+      if (ghost) ghost.hidden = false;
+    }
+    if (message.type === "capture_queued") {
+      state.line.capturePending = true;
+      $('[data-action="line-capture"]').disabled = true;
+      $("#line-status").textContent = message.message;
+    }
+    if (message.type === "pièce_captured") {
+      state.line.capturePending = false;
+      $('[data-action="line-capture"]').disabled = false;
+      message.image_url = "/mobile/sessions/" + encodeURIComponent(state.line.session.token) +
+        "/captures/" + message.inspection_id + "/image";
+      renderLineCaptures([...(state.line.captures || []), message]);
+      $("#line-status").textContent = "Capture #" + message.inspection_id + " persistée - " +
+        (message.verdict === "anomaly" ? "anomalie signalée" : "aspect conforme");
+    }
+    if (message.type === "capture_rejected") {
+      state.line.capturePending = false;
+      $('[data-action="line-capture"]').disabled = false;
+      $("#line-status").textContent = "Capture refusée : " + message.reason;
+    }
+    if (message.type === "busy") $("#line-status").textContent = message.message || "Inference PatchCore en cours";
+    if (message.type === "stopped") {
+      state.line.mode = "preview"; state.line.capturePending = false;
+      $('[data-action="line-capture"]').disabled = true;
+      $('[data-action="line-stop"]').disabled = true;
+      $("#line-status").textContent = "Inspection arrêtée - apercu caméra conserv-";
+    }
+    if (message.type === "error") {
+      state.line.capturePending = false;
+      $('[data-action="line-capture"]').disabled = state.line.mode !== "inspect";
+      notify(message.message || "Commande de ligne refusée.", true);
+    }
+  };
+  socket.onerror = () => notify("WebSocket de contrôle indisponible. Vérifiez le backend local.", true);
+  socket.onclose = () => {
+    if (state.line.socket === socket) {
+      state.line.socket = null;
+      if ($("#line-status")) $("#line-status").textContent = "Session de contrôle fermée";
+      if ($('[data-action="line-capture"]')) $('[data-action="line-capture"]').disabled = true;
+      if ($('[data-action="line-pause"]')) $('[data-action="line-pause"]').disabled = true;
+    }
+  };
+}
+async function refreshLineObjects(selectedId=''){
+  const result=await api('/patchcore/objects'),select=$('#line-object');if(!select)return;select.innerHTML='<option value="">Choisir une mémoire PatchCore</option>'+(result.objects||[]).map(item=>'<option value="'+esc(item.object_id)+'">'+esc(item.name)+' · seuil '+Number(item.threshold).toFixed(3)+'</option>').join('');if(selectedId)select.value=selectedId;const inspect=$('[data-action="line-inspect"]');if(inspect)inspect.disabled=!select.value
 }
 async function listCameras(activeId){
   const select=$('#camera-select');try{const devices=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');select.replaceChildren();devices.forEach((d,i)=>{const o=document.createElement('option');o.value=d.deviceId;o.textContent=d.label||'Camera '+(i+1);o.selected=d.deviceId===activeId;select.append(o)});if(!devices.length)select.innerHTML='<option value="">Aucune camera detectee</option>';select.disabled=devices.length<2}catch{select.innerHTML='<option value="">Enumeration indisponible</option>';select.disabled=true}
@@ -438,6 +749,15 @@ async function captureLive(){
   if(!state.lastFrame)return;const b=$('[data-action="camera-capture"]');b.disabled=true;
   state.lastFrame.toBlob(async(blob)=>{try{const f=new FormData();f.append('image',blob,'capture-live.jpg');f.append('piece_type',$('#live-piece').value);f.append('provenance',$('#live-provenance').value);const eq=$('#live-equipment').value.trim();if(eq)f.append('equipment_name',eq);const audio=$('#live-audio').files[0];if(audio)f.append('audio',audio,audio.name);const r=await api('/inspections',{method:'POST',body:f});notify('Capture enregistree: inspection #'+r.id);await showInspection(r.id);await loadBase(true)}catch(err){notify(err.message,true)}finally{b.disabled=false}},'image/jpeg',.92)
 }
+async function submitLiveImage(button){
+  const image=$('#live-image').files[0],audio=$('#live-audio').files[0],error=validateMediaFile(image,'image')||(audio?validateMediaFile(audio,'audio'):'');
+  if(error){$('#live-image-result').innerHTML='<div class="notice warning">'+esc(error)+'</div>';notify(error,true);return}
+  const original=button.textContent;button.disabled=true;button.textContent='Analyse en cours…';$('#live-image-result').innerHTML='<p class="muted small" role="status">Envoi du fichier au backend pour analyse réelle…</p>';
+  let inspectionId=null;
+  try{const payload=new FormData();payload.append('image',image,image.name);payload.append('piece_type',$('#live-piece').value);payload.append('provenance',$('#live-provenance').value);const equipment=$('#live-equipment').value.trim();if(equipment)payload.append('equipment_name',equipment);if(audio)payload.append('audio',audio,audio.name);const response=await api('/inspections',{method:'POST',body:payload});inspectionId=response.id;$('#live-image-result').innerHTML='<div class="notice">Inspection #'+esc(response.id)+' enregistrée. Chargement du résultat réel…</div>';await loadBase(true);await showInspection(response.id)}
+  catch(err){const detail=err.status===400?'Fichier invalide.':err.status===413?'Fichier trop volumineux.':err.status===415?'Format de fichier refusé.':err.status===422?'Champs ou formats refusés par le backend.':err.status===503?'Service requis indisponible.':err.status?'Erreur API HTTP '+err.status+'.':'Backend inaccessible.';$('#live-image-result').innerHTML='<div class="notice warning"><strong>'+esc(inspectionId?'Inspection enregistrée, mais détail impossible à charger.':detail)+'</strong><br>'+esc(err.message)+'</div>'}
+  finally{button.textContent=original;button.disabled=!$('#live-image').files[0]}
+}
 async function toggleRecorder(button){
   const input=document.getElementById(button.dataset.input),status=document.getElementById(button.dataset.status);
   if(state.recorder?.recorder.state==='recording'){status.textContent='Finalisation de l audio...';state.recorder.recorder.stop();return}
@@ -454,12 +774,12 @@ async function renderInspect(){
   return tabs+await (state.inspectionMode==='live'?renderLive():renderNew())
 }
 async function renderPage(page){
-  page=canonicalPage(page);if(state.page==='inspect'&&page!=='inspect')stopCamera();disposeAnalyticsCharts();state.page=page;
+  page=canonicalPage(page);if(state.page==='inspect'&&page!=='inspect')stopCamera();if(state.page==='line'&&page!=='line'&&state.line.socket){const socket=state.line.socket;state.line.socket=null;socket.close()}disposeAnalyticsCharts();state.page=page;
   $$('.nav-link').forEach(n=>{const active=n.dataset.pageLink===page;n.classList.toggle('active',active);if(active)n.setAttribute('aria-current','page');else n.removeAttribute('aria-current')});
   $('#page-title').textContent=PAGE_INFO[page].title;$('#crumb-label').textContent=PAGE_INFO[page].title.toLocaleUpperCase('fr-FR');
   const root=$('#content');root.classList.remove('page-enter');void root.offsetWidth;root.classList.add('page-enter');root.innerHTML=loadingState();
-  const renderers={overview:renderOverview,inspect:renderInspect,history:renderHistory,equipment:renderEquipment,assistant:renderAssistant,models:renderModels,corrections:renderLearning,documents:renderDocuments,analytics:renderAnalytics,alerts:renderAlerts,reports:renderReports,observability:renderObservability,orchestration:renderOrchestration,bi:renderBI,settings:renderSettings};
-  try{root.innerHTML=await renderers[page]();if(page==='analytics'){mountAnalyticsCharts(state.overview);loadRecurrences()}if(page==='overview')mountOverviewCharts();if(page==='inspect'&&state.inspectionMode==='live')listCameras();animateCounters()}catch(err){root.innerHTML='<section class="panel">'+emptyState('Chargement impossible',err.message,'overview','Retour a la vue generale')+'</section>';notify(err.message,true)}
+  const renderers={overview:renderOverview,line:renderLine,inspect:renderInspect,history:renderHistory,equipment:renderEquipment,assistant:renderAssistant,models:renderModels,corrections:renderLearning,documents:renderDocuments,analytics:renderAnalytics,alerts:renderAlerts,reports:renderReports,observability:renderObservability,orchestration:renderOrchestration,bi:renderBI,settings:renderSettings};
+  try{root.innerHTML=await renderers[page]();if(page==='inspect'&&state.inspectionMode==='live'){const audioInput=$('#live-audio');if(audioInput)audioInput.accept='audio/wav,audio/mpeg,audio/mp4,audio/flac,audio/ogg,audio/webm,audio/aac,audio/opus';root.insertAdjacentHTML('beforeend',renderLiveMediaActions())}if(page==='inspect'&&state.inspectionMode==='new'){mountWizardAudioActions();refreshWizardGallery()}if(page==='analytics'){mountAnalyticsCharts(state.overview);loadRecurrences()}if(page==='overview')mountOverviewCharts();if(page==='inspect'&&state.inspectionMode==='live')listCameras();if(page==='line'&&state.line.session&&!state.line.socket)connectLineControl(state.line.session.token);animateCounters()}catch(err){root.innerHTML='<section class="panel">'+emptyState('Chargement impossible',err.message,'overview','Retour a la vue generale')+'</section>';notify(err.message,true)}
   $('#sidebar').classList.remove('open');$('#mobile-overlay').classList.remove('show')
 }
 async function loadRecurrences(){
@@ -479,14 +799,14 @@ function renderSourcePassage(passage){
 function drawInspectionBoxes(data,canvas){
   const ctx=canvas.getContext('2d');ctx.clearRect(0,0,canvas.width,canvas.height);
   const requested=data.detections?.fusion?.question_image?.detections;
-  (Array.isArray(requested)?requested:(data.detections?.results||{}).defauts||[]).forEach(d=>{if(!d.boite)return;const b=d.boite;ctx.strokeStyle='#A64D3C';ctx.lineWidth=Math.max(3,canvas.width/400);ctx.strokeRect(b[0],b[1],b[2]-b[0],b[3]-b[1]);ctx.fillStyle='#fffaf2';ctx.font='bold '+Math.max(16,canvas.width/45)+'px system-ui';ctx.fillText(d.classe+' '+(Number(d.confiance)*100).toFixed(1)+'%',b[0],Math.max(22,b[1]-6))})
+  (Array.isArray(requested)?requested:(data.detections?.results||{}).defauts||[]).forEach(d=>{if(!d.boite)return;const b=d.boite;ctx.strokeStyle=d.human?'#367C68':'#A64D3C';ctx.lineWidth=Math.max(3,canvas.width/400);ctx.strokeRect(b[0],b[1],b[2]-b[0],b[3]-b[1]);ctx.fillStyle='#fffaf2';ctx.font='bold '+Math.max(16,canvas.width/45)+'px system-ui';ctx.fillText((d.human?'Correction · ':'')+d.classe+(d.confiance!=null?' '+(Number(d.confiance)*100).toFixed(1)+'%':''),b[0],Math.max(22,b[1]-6))})
 }
 function renderCorrectionList(){
   const root=$('#correction-list'),rows=state.currentInspection?.detections?.results?.defauts||[];
   if(!root)return;
-  root.innerHTML=rows.map((d,i)=>'<div class="toolbar" style="justify-content:space-between;padding:6px;border-bottom:1px solid var(--line)"><button class="btn '+(state.selectedDetection===i?'accent':'secondary')+'" data-action="correction-select" data-index="'+i+'">'+esc(d.classe)+' · '+esc(JSON.stringify(d.boite||[]))+'</button><button class="btn secondary" data-action="correction-class" data-index="'+i+'">Changer classe</button><button class="btn danger" data-action="correction-delete" data-index="'+i+'">Supprimer</button></div>').join('')||'<p class="muted small">Aucune detection existante. Dessinez une boite manquante.</p>';
+  root.innerHTML='<h4>Détections automatiques</h4>'+(rows.map((d,i)=>'<div class="toolbar" style="justify-content:space-between;padding:6px;border-bottom:1px solid var(--line)"><span>'+esc(d.classe)+' · score brut '+esc(d.confiance??'indisponible')+'</span><button class="btn secondary" data-action="correction-class" data-index="'+i+'">Corriger classe</button><button class="btn danger" data-action="correction-delete" data-index="'+i+'">Marquer à supprimer</button></div>').join('')||'<p class="muted small">Aucune détection automatique.</p>')+'<h4>Corrections humaines</h4>'+(state.correctionBoxes.map((d,i)=>'<div class="toolbar" style="justify-content:space-between;padding:6px;border-bottom:1px solid var(--line)"><span>'+esc(d.classe)+' · boîte '+esc(JSON.stringify(d.boite))+'</span><button class="btn danger" data-action="remove-human-box" data-index="'+i+'">Retirer</button></div>').join('')||'<p class="muted small">Aucune correction humaine.</p>');
   const canvas=$('#detail-canvas'),visible=rows.filter((_,i)=>!state.removedDetections.has(i));
-  if(canvas)drawInspectionBoxes({detections:{results:{defauts:[...visible,...state.correctionBoxes]}}},canvas);
+  if(canvas)drawInspectionBoxes({detections:{results:{defauts:[...visible,...state.correctionBoxes.map(d=>({...d,human:true}))]}}},canvas);
   $('#annotation-count').textContent=state.correctionBoxes.length+' boite(s) ajoutee(s), '+state.removedDetections.size+' suppression(s)';
   const save=$('[data-action="save-annotation"]');if(save)save.disabled=state.correctionBoxes.length===0&&state.removedDetections.size===0;
 }
@@ -502,11 +822,13 @@ async function showInspection(id){
   if(detail.report_id){try{report=await api('/inspections/'+id+'/report')}catch{}}
   state.correctionBoxes=[];state.removedDetections=new Set();state.selectedDetection=null;$('#modal-title').textContent='Inspection #'+id;
   const det=detail.detections||{},decision=detail.decision||det.decision||{},summary=[['Statut',detail.status],['Provenance',detail.provenance||'non_verifiee'],...(det.dataset_source?[['Source',det.dataset_source.label]]:[]),['Equipement',detail.equipment||'Non renseigne'],['Detecteur',det.detector||'—'],['Decision',decision.statut||'—'],['Anomalie',decision.anomalie_observee===true?'Observee':decision.anomalie_observee===false?'Non observee':'Inconnue']];
+  const defects=det.detector==='PatchCore'?(det.anomaly_detected?[{classe:'Anomalie PatchCore',confiance:det.image_score}]:[]):(det.results?.defauts||[]);const outcome=decision.statut||detail.status||'À examiner',recommendation=decision.recommandation?.texte||report?.recommandation?.texte||'Faire vérifier le résultat par un technicien.';
   $('#modal-body').innerHTML='<div class="toolbar">'+summary.map(x=>badge(esc(x[0])+': '+esc(x[1]),x[0]==='Provenance'&&detail.provenance==='reelle'?'ok':'neutral')).join('')+'</div>'+
-    '<div class="modal-grid" style="margin-top:14px"><section class="panel"><h3>Image et detections</h3><div class="image-stage" style="margin-top:9px"><img id="detail-image" src="/inspections/'+esc(id)+'/image" alt="Image de inspection"><canvas id="detail-canvas"></canvas></div><div class="toolbar" style="margin-top:8px"><button class="btn secondary" data-action="annotation-toggle">Dessiner une boite manquante</button><button class="btn" data-action="save-annotation" disabled>Enregistrer correction</button><span class="muted small" id="annotation-count">Aucune correction</span></div><div id="correction-list" aria-label="Detections corrigeables"></div><div id="heatmap-block"></div><h4 style="margin-top:12px">Decision detaillee</h4><pre>'+esc(JSON.stringify(decision,null,2))+'</pre></section>'+
+    '<section class="panel" style="margin-top:12px"><div class="grid two"><div><span class="eyebrow">Résultat d’inspection</span><h3>'+esc(outcome)+'</h3><p>'+esc(defects.length?defects.length+' défaut(s) ou anomalie(s) retourné(s).':'Aucun défaut retourné par le modèle.')+'</p><p><strong>Recommandation :</strong> '+esc(recommendation)+'</p><p class="muted small">Vérification humaine nécessaire : oui. Une sortie du modèle ne confirme pas seule un défaut.</p></div><div><h4>Défauts détectés</h4>'+(defects.length?'<ul>'+defects.map(d=>'<li>'+esc(d.classe||'Anomalie')+' · score brut '+esc(d.confiance??det.image_score??'indisponible')+'</li>').join('')+'</ul>':'<p class="muted small">Aucun défaut détecté.</p>')+'</div></div></section>'+
+    '<div class="modal-grid" style="margin-top:14px"><section class="panel"><h3>Image analysée</h3><div class="image-stage" style="margin-top:9px"><img id="detail-image" src="/inspections/'+esc(id)+'/image" alt="Image analysée pour l’inspection"><canvas id="detail-canvas"></canvas></div><div class="toolbar" style="margin-top:8px"><button class="btn secondary" data-action="annotation-toggle">Dessiner une boîte manquante</button><label>Classe<select id="correction-class-choice"><option>scratches</option><option>inclusion</option><option>patches</option><option>crazing</option><option>pitted_surface</option><option>rolled-in_scale</option></select></label><button class="btn" data-action="save-annotation" disabled>Enregistrer correction</button><span class="muted small" id="annotation-count">Aucune correction</span></div><label class="field small" style="margin-top:8px">Technicien<input id="correction-technician" maxlength="100" placeholder="Nom du technicien"></label><div id="correction-list" aria-label="Détections corrigeables"></div><div id="heatmap-block"></div><details style="margin-top:14px"><summary>Voir les détails de la décision</summary><p class="muted small">Résultat technique fourni par '+esc(det.detector||'le détecteur disponible')+'. Les corrections humaines sont enregistrées séparément.</p><pre>'+esc(JSON.stringify(decision,null,2))+'</pre></details></section>'+
     '<aside class="stack"><section class="panel"><h3>Rapport et validation</h3><div>'+(voiceCommand?'<div class="notice warning">Commande vocale: '+esc(voiceCommand.action)+' · '+esc(voiceCommand.classe||'classe non determinée')+' · '+esc(voiceCommand.zone||'zone non precisee')+'. '+esc(voiceCommand.raison||'')+'</div>'+(voiceCommand.supportee&&voiceCommand.action==='detecter'&&voiceCommand.zone!=='pres_de_soudure'&&!detail.detections?.voice_command_result?'<button type="button" class="btn accent" data-action="confirm-voice-command" style="margin:8px 0">Confirmer et lancer YOLO11</button>':''):'')+(report?'<p class="muted small">Rapport #'+esc(report.report_id)+' · '+esc(report.validation?.statut||'draft')+'</p><p>'+esc(report.recommandation?.texte||report.decision?.recommandation?.texte||'')+'</p><p class="muted small">'+esc(report.decision?.limites_confiance||'')+'</p>'+renderSources(report.documents_rag?.sources||report.decision?.recherche_documentaire?.sources||[])+(report.validation?.statut==='validated'?badge('Rapport valide','ok'):'<form id="review-form" style="margin-top:9px"><div class="field"><label for="reviewer-name">Nom du technicien</label><input id="reviewer-name" name="technicien" required maxlength="100"></div><div class="field" style="margin-top:7px"><label for="review-comment">Commentaire</label><textarea id="review-comment" name="commentaire" maxlength="4000"></textarea></div><button class="btn accent" type="submit">Valider le rapport</button></form>'):'<p class="muted small">Aucun rapport disponible.</p>')+'</div></section>'+
     '<section class="panel"><div class="panel-head"><div><h3>Chronologie</h3><p>'+num(events.events?.length||0)+' evenement(s)</p></div></div><div class="event-list">'+(events.events?.length?events.events.map(e=>'<div class="event"><strong>'+esc(e.type)+'</strong><span>'+esc(dateFmt(e.at))+(e.duration_ms!=null?' · '+esc(e.duration_ms)+' ms':'')+'</span></div>').join(''):'<p class="muted small">Aucun evenement.</p>')+'</div></section></aside></div>'+
-    '<section class="panel" style="margin-top:13px"><h3>Resultats multimodaux</h3><p class="muted small">Scores bruts et decision du backend; aucune probabilite de gravite n est deduite.</p><pre>'+esc(JSON.stringify({detections:det,transcript:detail.transcript,decision:decision},null,2))+'</pre></section>';
+    '<details class="panel" style="margin-top:13px"><summary>Données techniques complètes</summary><p class="muted small">Sorties brutes pour le diagnostic.</p><pre>'+esc(JSON.stringify({detections:det,transcript:detail.transcript,decision:decision},null,2))+'</pre></details>';
   if(det.anomaly_map_path){$('#heatmap-block').innerHTML='<section class="panel" style="margin-top:10px"><div class="toolbar-right"><h4>Heatmap PatchCore</h4>'+badge('Issue du resultat','neutral')+'</div><label class="field small" style="margin-top:7px">Opacite<input id="heat-opacity" type="range" min="10" max="100" value="65"></label><img id="heat-img" src="/inspections/'+esc(id)+'/heatmap" alt="Heatmap PatchCore" style="width:100%;max-height:230px;object-fit:contain;opacity:.65"></section>';$('#heat-opacity').oninput=e=>$('#heat-img').style.opacity=Number(e.target.value)/100}
   const img=$('#detail-image');img.onload=layoutInspectionCanvas;if(img.complete&&img.naturalWidth)layoutInspectionCanvas();renderCorrectionList()
   $('#modal').showModal()
@@ -578,13 +900,6 @@ async function handleSubmit(event){
   if(f.id==='assistant-form'){event.preventDefault();await askAssistant(f)}
   if(f.id==='review-form'){event.preventDefault();const id=state.currentInspection?.id,payload={statut:'validated',technicien:f.elements.technicien.value,commentaire:f.elements.commentaire.value||null};try{await api('/reports/'+state.currentReportId+'/review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});notify('Validation humaine enregistree.');await showInspection(id);await loadBase(true)}catch(err){notify(err.message,true)}}
 }
-function updateWizard(){
-  $$('.step-content').forEach(x=>x.hidden=Number(x.dataset.wizardStep)!==state.wizardStep);
-  $$('.wizard-step').forEach(x=>{const n=Number(x.dataset.wizardIndicator);x.classList.toggle('current',n===state.wizardStep);x.classList.toggle('done',n<state.wizardStep)});
-  $('#wizard-progress').style.width=((state.wizardStep+1)*25)+'%';$('#wizard-step-label').textContent='Etape '+(state.wizardStep+1)+' sur 4';
-  $('[data-action="wizard-back"]').disabled=state.wizardStep===0;$('[data-action="wizard-next"]').hidden=state.wizardStep===3;$('#wizard-submit').hidden=state.wizardStep!==3;
-  if(state.wizardStep===3){const f=$('#inspection-wizard'),items=[['Equipement',f.elements.equipment_name.value||'Non renseigne'],['Piece',f.elements.piece_type.selectedOptions[0].textContent],['Image',f.elements.image.files[0]?.name||'Absente'],['Audio',f.elements.audio.files[0]?.name||'Sans note vocale'],['Provenance',f.elements.provenance.selectedOptions[0].textContent]];$('#wizard-summary').innerHTML=items.map(x=>'<div class="config-row"><span>'+esc(x[0])+'</span><strong>'+esc(x[1])+'</strong></div>').join('')}
-}
 function renderAlertTable(rows){
   if(!rows.length)return'<tr><td colspan="7" class="table-empty">Aucune alerte.</td></tr>';
   return rows.map(a=>'<tr><td>'+badge(a.kind==='multimodal_conflict'?'A verifier':'Revue',a.kind==='multimodal_conflict'?'warn':'neutral')+'</td><td>'+esc(a.kind)+'</td><td><button class="table-sort" data-action="open-inspection" data-id="'+esc(a.inspection_id||'')+'">#'+esc(a.inspection_id||'—')+'</button></td><td>'+esc(dateFmt(a.created_at))+'</td><td style="max-width:300px;white-space:normal">'+esc(a.message)+'</td><td>'+badgeForStatus(a.status)+'</td><td>'+(a.status==='open'?'<button class="btn secondary" data-action="ack-alert" data-id="'+esc(a.id)+'">Acquitter</button>':'')+'</td></tr>').join('')
@@ -599,6 +914,47 @@ document.addEventListener('click',async(event)=>{
     if(a==='close-menu'){$('#sidebar').classList.remove('open');$('#mobile-overlay').classList.remove('show')}
     if(a==='close-modal')$('#modal').close();
     if(a==='refresh-page'){await loadBase(true);await renderPage(state.page);notify('Donnees actualisees depuis l API.')}
+    if(a==='line-connect-phone')lineConnectModal();
+    if(a==='line-create-session'){
+      const host=$('#line-phone-host')?.value.trim(),target=$('#line-qr-result');
+      if(!target){notify('Zone du QR code introuvable. Fermez puis rouvrez la fen-tre.',true);return}
+      b.disabled=true;target.innerHTML='<div class="notice">Creation de l invitation temporaire-</div>';
+      try{
+        const session=await api('/mobile/sessions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone_host:host||''})});
+        if(!session?.token||!session.url||!session.qr_url)throw new Error('Le backend a renvoy- une session incompl-te.');
+        state.line.session=session;state.line.captures=[];state.line.capturePending=false;$('[data-action="line-disconnect-phone"]').disabled=false;
+        const tlsNote=session.connection_mode==='cloudflare'?'Aucune installation de certificat sur le telephone n est requise.':'Le mode LAN HTTPS peut demander d-accepter le certificat local sur le telephone.';
+        const qrHref=new URL(session.qr_url,location.origin).href;
+        target.innerHTML='<div class="line-qr-result"><div class="line-qr-frame"><img id="line-qr-image" alt="QR code de connexion telephone"></div><div><h3>Scanner avec le telephone</h3><p class="muted small">Invitation HTTPS active pendant 15 minutes. '+tlsNote+'</p><p><a href="'+esc(session.url)+'" target="_blank" rel="noopener">'+esc(session.url)+'</a></p><p class="muted small" id="line-qr-image-status">Chargement du QR code-</p><button class="btn danger" data-action="line-revoke-session">R-voquer l invitation</button></div></div>';
+        const qrImage=$('#line-qr-image');
+        qrImage.onload=()=>$('#line-qr-image-status').textContent='QR pr\u00eat - scannez avec l-appareil photo.';
+        qrImage.onerror=()=>$('#line-qr-image-status').textContent='Le QR ne s-est pas charg-. R-essayez; l-URL d-invitation reste affich-e ci-dessus.';
+        qrImage.src=qrHref;connectLineControl(session.token);
+      }catch(error){
+        target.innerHTML='<div class="notice warning">Creation du QR impossible : '+esc(error.message)+'</div>';
+        notify('Creation du QR impossible : '+error.message,true);
+      }finally{b.disabled=false}
+    }
+    if(a==='line-revoke-session'&&state.line.session){await api('/mobile/sessions/'+state.line.session.token,{method:'DELETE'});state.line.socket?.close();state.line.session=null;$('#line-qr-result').innerHTML='<p class="muted">Invitation révoquée.</p>';$('#line-status').textContent='Session révoquée'}
+    if(a==='line-disconnect-phone'){
+      if(state.line.session?.token){try{await api('/mobile/sessions/'+state.line.session.token,{method:'DELETE'})}catch(error){notify('R?vocation de session impossible : '+error.message,true)}}
+      state.line.socket?.close();state.line.socket=null;state.line.session=null;state.line.capturePending=false;state.line.mode='idle';
+      $('[data-action="line-disconnect-phone"]').disabled=true;$('[data-action="line-pause"]').disabled=true;$('[data-action="line-capture"]').disabled=true;$('[data-action="line-stop"]').disabled=true;
+      $('#line-status').textContent='Flux t?l?phone arr?t?';$('#line-substatus').textContent='Cr?ez une nouvelle invitation pour reconnecter le t?l?phone.';
+    }
+    if(a==='line-pause'&&state.line.socket?.readyState===WebSocket.OPEN){state.line.paused=!state.line.paused;state.line.socket.send(JSON.stringify({type:'pause',paused:state.line.paused}));b.textContent=state.line.paused?'Reprendre':'Pause';$('.line-view')?.classList.toggle('is-paused',state.line.paused)}
+    if(a==='line-training-start'&&state.line.socket?.readyState===WebSocket.OPEN){const name=$('#line-training-name').value.trim();if(!name){notify('Indiquez le nom de la pièce à apprendre.',true);$('#line-training-name').focus();return}state.line.socket.send(JSON.stringify({type:'start_training',name}))}
+    if(a==='line-training-keep'&&state.line.socket?.readyState===WebSocket.OPEN)state.line.socket.send(JSON.stringify({type:'keep_training_photo'}));
+    if(a==='line-training-finish'&&state.line.socket?.readyState===WebSocket.OPEN)state.line.socket.send(JSON.stringify({type:'finish_training'}));
+    if(a==='line-inspect'&&state.line.socket?.readyState===WebSocket.OPEN){const objectId=$('#line-object').value;if(!objectId){notify('Choisissez une mémoire PatchCore.',true);return}state.line.socket.send(JSON.stringify({type:'inspect_object',object_id:objectId}))}
+    if(a==='line-capture'&&state.line.socket?.readyState===WebSocket.OPEN){if(state.line.mode!=='inspect'){notify('D?marrez l?inspection PatchCore avant de capturer une pi?ce.',true);return}state.line.socket.send(JSON.stringify({type:'capture_piece'}))}
+    if(a==='line-capture'&&state.line.socket?.readyState===WebSocket.OPEN){if(state.line.mode!=='inspect'){notify('D?marrez l?inspection PatchCore avant de capturer une pi?ce.',true);return}state.line.socket.send(JSON.stringify({type:'capture_piece'}))}
+    if(a==='line-stop'&&state.line.socket?.readyState===WebSocket.OPEN){state.line.socket.send(JSON.stringify({type:'stop'}));state.line.mode='preview';$('#line-status').textContent='Flux téléphone actif · inspection arrêtée'}
+    if(a==='line-ghost-toggle'){state.line.ghostEnabled=!state.line.ghostEnabled;$('#line-ghost-frame').hidden=!state.line.ghostEnabled;b.textContent='Cadre fantôme : '+(state.line.ghostEnabled?'activé':'désactivé')}
+    if(a==='line-human-mode'){['line-human-normal','line-human-anomaly'].forEach(action=>{const node=$('[data-action="'+action+'"]');if(node)node.hidden=false});$('#line-human-status').textContent='Comparez le verdict IA à votre contrôle visuel.'}
+    if(['line-human-normal','line-human-anomaly'].includes(a)){const result=state.line.lastResult;if(!result||!state.line.session)return;const verdict=a==='line-human-normal'?'normal':'anomaly';const saved=await api('/mobile/sessions/'+state.line.session.token+'/human-review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({verdict,model_verdict:result.verdict,object_id:result.object_id,score:result.score,threshold:result.threshold})});$('#line-human-status').textContent='Revue enregistrée · humain : '+saved.human_verdict+' · IA : '+saved.model_verdict}
+    if(a==='line-false-alert'){const result=state.line.lastResult;if(!result||!state.line.session||!confirm('Confirmer que cette alerte PatchCore est une fausse alerte ? La confirmation sera tracée.'))return;const saved=await api('/mobile/sessions/'+state.line.session.token+'/false-alert',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({object_id:result.object_id,score:result.score,threshold:result.threshold})});$('#line-human-status').textContent=saved.message}
+    if(a==='line-local-camera')handleNavigation('inspect');
     if(a==='new-conversation'){state.conversation=[];await renderPage('assistant')}
     if(a==='attach-image')$('#assistant-image').click()
     if(a==='attach-audio')$('#assistant-audio').click()
@@ -615,7 +971,7 @@ document.addEventListener('click',async(event)=>{
     if(a==='gallery-next'){await loadGallery(state.galleryOffset+24);$('#gallery-grid').innerHTML=renderGallery();$('#gallery-count').textContent=num(state.galleryCount)+' image(s) correspondante(s)'}
     if(a==='voice-pause'&&state.recorder?.recorder.state==='recording'){state.recorder.recorder.pause();state.recorder.status.textContent='Enregistrement en pause';b.disabled=true;$$('[data-action="voice-resume"]').forEach(x=>x.disabled=false)}
     if(a==='voice-resume'&&state.recorder?.recorder.state==='paused'){state.recorder.recorder.resume();state.recorder.status.textContent='Enregistrement en cours';b.disabled=true;$$('[data-action="voice-pause"]').forEach(x=>x.disabled=false)}
-    if(a==='voice-delete'){const input=$('#'+b.dataset.input),preview=$('#'+input.id+'-preview'),transfer=new DataTransfer();input.files=transfer.files;if(preview){preview.pause();preview.removeAttribute('src');preview.hidden=true}const status=$('#'+(b.dataset.status||'new-record-status'));if(status)status.textContent='Audio supprime; aucun envoi effectue';$$('[data-action="voice-delete"],[data-action="voice-pause"],[data-action="voice-resume"]').forEach(x=>x.disabled=true)}
+    if(a==='voice-delete'){const input=$('#'+b.dataset.input),preview=$('#'+input.id+'-preview'),transfer=new DataTransfer();input.files=transfer.files;if(preview){preview.pause();preview.removeAttribute('src');preview.hidden=true}const status=$('#'+(b.dataset.status||'new-record-status'));if(status)status.textContent='Audio supprime; aucun envoi effectue';const chooserName=$('#'+input.id+'-file-name');if(chooserName)chooserName.textContent='Aucun fichier sélectionné.';const transcribe=$('[data-action="transcribe-audio"][data-input="'+input.id+'"]');if(transcribe)transcribe.disabled=true;if(transcribe?.dataset.result){const result=$('#'+transcribe.dataset.result);result?.replaceChildren()}$$('[data-action="voice-delete"],[data-action="voice-pause"],[data-action="voice-resume"]').forEach(x=>x.disabled=true)}
     if(a==='voice-parse-test'){const phrase=$('#voice-test-phrase').value.trim();if(!phrase){notify('Saisissez une phrase a tester.',true);return}const result=await api('/voice/commands/parse',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({transcription:phrase})});$('#voice-test-result').innerHTML='<div class="notice '+(result.commande.supportee?'':'warning')+'">'+esc(result.commande.action)+' · '+esc(result.commande.classe||'aucune classe')+' · '+esc(result.commande.zone||'aucune zone')+'<br>'+esc(result.commande.raison)+'<br><small>'+esc(result.note)+'</small></div>'}
     if(a==='voice-example'){$('#voice-test-phrase').value=b.dataset.phrase;$('#voice-test-result').innerHTML=''}
     if(a==='confirm-voice-command'){if(!state.commandResult?.transcription)return;b.disabled=true;const result=await api('/inspections/'+state.commandResult.inspectionId+'/voice-command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({transcription:state.commandResult.transcription,confirmer:true})});notify(result.statut==='execute'||result.statut==='deja_executee'?result.message||'Commande vocale executee par YOLO11.':result.message||result.statut,result.statut!=='execute'&&result.statut!=='deja_executee');await loadBase(true);await showInspection(state.commandResult.inspectionId)}
@@ -630,9 +986,13 @@ document.addEventListener('click',async(event)=>{
     if(a==='filter-alerts'){const s=$('#alert-status').value,q=$('#alert-search').value.toLowerCase(),rows=state.allAlerts.filter(x=>(!s||x.status===s)&&(!q||[x.kind,x.message,x.inspection_id].join(' ').toLowerCase().includes(q)));$('#alert-rows').innerHTML=renderAlertTable(rows)}
     if(a==='ack-alert'){const who=prompt('Nom du technicien qui acquitte cette alerte:');if(!who?.trim())return;const f=new FormData();f.append('technicien',who.trim());await api('/alerts/'+b.dataset.id+'/acknowledge',{method:'POST',body:f});notify('Alerte acquittee.');await loadBase(true);await renderPage('alerts')}
     if(a==='camera-start')await startCamera();if(a==='camera-stop')stopCamera();
+    if(a==='choose-live-image')$('#live-image')?.click();
+    if(a==='choose-audio-file')$('#'+b.dataset.input)?.click();
+    if(a==='analyze-live-image')await submitLiveImage(b);
+    if(a==='transcribe-audio')await transcribeAudioInput(b.dataset.input,b.dataset.result,b);
     if(a==='camera-pause'){state.paused=!state.paused;b.textContent=state.paused?'Reprendre':'Pause';$('#live-status-text').textContent=state.paused?'En pause':'Analyse en cours'}
     if(a==='camera-capture')await captureLive();if(a==='record-audio')await toggleRecorder(b);
-    if(a==='wizard-next'){if(state.wizardStep===1&&!$('#new-image').files.length){notify('Selectionnez une image avant de continuer.',true);return}if(state.wizardStep<3){state.wizardStep++;updateWizard()}}
+    if(a==='wizard-next'){const form=$('#inspection-wizard'),result=$('#new-result');if(state.wizardStep===0&&!form.elements.equipment_name.value.trim()){const message='Sélectionnez ou saisissez un équipement.';result.innerHTML='<div class="notice warning">'+esc(message)+'</div>';notify(message,true);form.elements.equipment_name.focus();return}if(state.wizardStep===1&&!form.elements.image.files.length){const message='Choisissez, prenez ou reprenez une image avant de continuer.';result.innerHTML='<div class="notice warning">'+esc(message)+'</div>';notify(message,true);return}result.replaceChildren();if(state.wizardStep<3){state.wizardStep++;updateWizard()}}
     if(a==='wizard-back'&&state.wizardStep>0){state.wizardStep--;updateWizard()}
     if(a==='clear-analytics'){state.analyticsFilters={since:null,until:null,equipment:null,defect:null};$('#analytics-filter').reset();await refreshAnalyticsView()}
     if(a==='clear-cross-filters'){state.analyticsFilters={since:null,until:null,equipment:null,defect:null};await refreshAnalyticsView()}
@@ -640,26 +1000,35 @@ document.addEventListener('click',async(event)=>{
     if(a==='annotation-toggle'){state.annotationMode=!state.annotationMode;$('#detail-canvas').style.cursor=state.annotationMode?'crosshair':'default';b.textContent=state.annotationMode?'Terminer le dessin':'Dessiner une correction'}
     if(a==='correction-select'){state.selectedDetection=Number(b.dataset.index);renderCorrectionList()}
     if(a==='correction-delete'){state.removedDetections.add(Number(b.dataset.index));renderCorrectionList()}
-    if(a==='correction-class'){const index=Number(b.dataset.index),d=state.currentInspection?.detections?.results?.defauts?.[index];if(!d)return;const classe=prompt('Nouvelle classe:',d.classe);if(!classe?.trim())return;state.removedDetections.add(index);state.correctionBoxes.push({classe:classe.trim(),boite:d.boite});renderCorrectionList()}
-    if(a==='save-annotation'){const who=prompt('Nom du technicien qui confirme cette correction:');if(!who?.trim())return;const result=await api('/inspections/'+state.currentInspection.id+'/corrections',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({technicien:who.trim(),boites_ajoutees_ou_corrigees:state.correctionBoxes,detections_supprimees:[...state.removedDetections]})});notify(result.corrections_enregistrees+' correction(s) en file de revue.');$('#modal').close();handleNavigation('learning')}
+    if(a==='correction-class'){const index=Number(b.dataset.index),d=state.currentInspection?.detections?.results?.defauts?.[index],classe=$('#correction-class-choice')?.value;if(!d||!classe)return;state.removedDetections.add(index);state.correctionBoxes.push({classe,boite:d.boite});renderCorrectionList()}
+    if(a==='remove-human-box'){state.correctionBoxes.splice(Number(b.dataset.index),1);renderCorrectionList()}
+    if(a==='save-annotation'){const who=$('#correction-technician')?.value.trim();if(!who){$('#correction-technician')?.focus();notify('Saisissez le nom du technicien.',true);return}const result=await api('/inspections/'+state.currentInspection.id+'/corrections',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({technicien:who,boites_ajoutees_ou_corrigees:state.correctionBoxes,detections_supprimees:[...state.removedDetections]})});notify(result.corrections_enregistrees+' correction(s) enregistrée(s) dans la file de revue.');$('#modal').close();handleNavigation('learning')}
   }catch(err){notify(err.message,true)}
 });
 document.addEventListener('submit',handleSubmit);
 document.addEventListener('change',event=>{
   if(event.target.id==='assistant-inspection')renderAssistantContext(event.target.value).catch(err=>notify(err.message,true));
   if(event.target.matches('[data-include-neu-det]')){state.includeNeuDemo=event.target.checked;loadBase(true).then(()=>renderPage(state.page)).catch(err=>notify(err.message,true))}
+  if(event.target.id==='live-image')setLiveImageSelection(event.target);
+  if(['new-audio','live-audio'].includes(event.target.id)){setAudioSelection(event.target.id);const result=$('#'+(event.target.id==='live-audio'?'live-audio-result':'new-audio-transcription'));if(result)result.replaceChildren();return}
   if(event.target.id==='assistant-image')renderCopilotAttachments();
-  if(event.target.id==='new-image'){const f=event.target.files[0],root=$('#image-preview');if(!f||!root)return;state.selectedImageSource='operateur';$('#image-source').value='operateur';root.innerHTML='<img alt="Apercu" style="display:block;max-width:100%;max-height:230px;margin-top:9px;border-radius:10px"><span class="muted small">'+esc(f.name)+' · '+num(f.size)+' octets · fichier operateur</span>';root.querySelector('img').src=URL.createObjectURL(f)}
+  if(['new-image-camera','new-image-library'].includes(event.target.id)){const f=event.target.files[0];if(f)setWizardImage(f,'operateur',event.target.id==='new-image-camera'?'photo de la caméra':'image de la bibliothèque');$('#history-image-choice').value=''}
+  if(event.target.id==='history-image-choice'&&event.target.value){resumeInspectionImage(event.target.value).catch(err=>notify(err.message,true))}
+  if(event.target.id==='new-equipment'){$('#equipment-model-note').hidden=event.target.value.trim().toLowerCase()!=='tapis roulant';updateWizard()}
+  if(event.target.id==='new-piece'||event.target.id==='new-provenance'||event.target.id==='new-description')updateWizard();
+  if(event.target.id==='line-object'){$('[data-action="line-inspect"]').disabled=!event.target.value}
   if(['new-audio','live-audio','assistant-audio'].includes(event.target.id)){const f=event.target.files[0],preview=$('#'+event.target.id+'-preview'),status=$(event.target.id==='new-audio'?'#new-record-status':event.target.id==='live-audio'?'#live-record-status':'#assistant-record-status');if(!f)return;if(preview){preview.src=URL.createObjectURL(f);preview.hidden=false}if(status)status.textContent='Audio pret · '+num(f.size)+' octets · en attente de transcription';$$('[data-action="voice-delete"][data-input="'+event.target.id+'"]').forEach(x=>x.disabled=false);if(event.target.id==='assistant-audio')renderCopilotAttachments()}
   if(event.target.matches('[data-inspection-select]')){const id=Number(event.target.dataset.inspectionSelect);if(event.target.checked)state.selectedInspections.add(id);else state.selectedInspections.delete(id);renderPage('history')}
   if(event.target.matches('[data-action="select-page-checkbox"]')){if(event.target.checked)state.historyVisibleIds?.forEach(id=>state.selectedInspections.add(id));else state.historyVisibleIds?.forEach(id=>state.selectedInspections.delete(id));renderPage('history')}
 });
+document.addEventListener('input',event=>{if(['new-equipment','new-description'].includes(event.target.id))updateWizard()});
 document.addEventListener('pointerdown',event=>{
-  const canvas=event.target.closest('#detail-canvas');if(!canvas||!state.annotationMode)return;const r=canvas.getBoundingClientRect();state.annotationStart={x:(event.clientX-r.left)*canvas.width/r.width,y:(event.clientY-r.top)*canvas.height/r.height};canvas.setPointerCapture(event.pointerId)
+  const canvas=event.target.closest('#detail-canvas');if(!canvas||!state.annotationMode)return;const r=canvas.getBoundingClientRect(),point={x:(event.clientX-r.left)*canvas.width/r.width,y:(event.clientY-r.top)*canvas.height/r.height};state.annotationStart=point;state.annotationGesture={kind:'draw'};for(let i=state.correctionBoxes.length-1;i>=0;i--){const box=state.correctionBoxes[i].boite;if(point.x>=box[0]&&point.x<=box[2]&&point.y>=box[1]&&point.y<=box[3]){state.annotationGesture={kind:Math.hypot(point.x-box[2],point.y-box[3])<Math.max(14,canvas.width*.025)?'resize':'move',index:i,box:[...box],start:point};break}}canvas.setPointerCapture(event.pointerId)
 });
+document.addEventListener('pointermove',event=>{const canvas=event.target.closest('#detail-canvas'),g=state.annotationGesture;if(!canvas||!g||g.kind==='draw')return;const r=canvas.getBoundingClientRect(),x=(event.clientX-r.left)*canvas.width/r.width,y=(event.clientY-r.top)*canvas.height/r.height;if(g.kind==='move'){const dx=x-g.start.x,dy=y-g.start.y,w=g.box[2]-g.box[0],h=g.box[3]-g.box[1],left=Math.max(0,Math.min(canvas.width-w,g.box[0]+dx)),top=Math.max(0,Math.min(canvas.height-h,g.box[1]+dy));state.correctionBoxes[g.index].boite=[left,top,left+w,top+h].map(Math.round)}else{const b=state.correctionBoxes[g.index].boite;b[2]=Math.max(b[0]+3,Math.min(canvas.width,x));b[3]=Math.max(b[1]+3,Math.min(canvas.height,y))}renderCorrectionList()});
 document.addEventListener('pointerup',event=>{
-  const canvas=event.target.closest('#detail-canvas');if(!canvas||!state.annotationStart)return;const r=canvas.getBoundingClientRect(),x=(event.clientX-r.left)*canvas.width/r.width,y=(event.clientY-r.top)*canvas.height/r.height,b=[Math.min(state.annotationStart.x,x),Math.min(state.annotationStart.y,y),Math.max(state.annotationStart.x,x),Math.max(state.annotationStart.y,y)].map(Math.round);state.annotationStart=null;if(b[2]-b[0]<3||b[3]-b[1]<3)return;
-  const label=prompt('Classe du defaut corrige:');if(!label?.trim())return;state.correctionBoxes.push({classe:label.trim(),boite:b});renderCorrectionList()
+  const canvas=event.target.closest('#detail-canvas');if(!canvas||!state.annotationStart)return;const r=canvas.getBoundingClientRect(),x=(event.clientX-r.left)*canvas.width/r.width,y=(event.clientY-r.top)*canvas.height/r.height,b=[Math.min(state.annotationStart.x,x),Math.min(state.annotationStart.y,y),Math.max(state.annotationStart.x,x),Math.max(state.annotationStart.y,y)].map(Math.round),gesture=state.annotationGesture;state.annotationStart=null;state.annotationGesture=null;if(gesture?.kind!=='draw'||b[2]-b[0]<3||b[3]-b[1]<3)return;
+  const label=$('#correction-class-choice')?.value;if(!label)return;state.correctionBoxes.push({classe:label,boite:b});renderCorrectionList()
 });
 $('#modal').addEventListener('close',()=>{state.annotationMode=false;state.correctionBoxes=[];state.currentReportId=null});
 function updateClock(){const now=new Date();$('#date-now').textContent=new Intl.DateTimeFormat('fr-FR',{dateStyle:'full'}).format(now);$('#time-now').textContent=new Intl.DateTimeFormat('fr-FR',{timeStyle:'medium'}).format(now)}

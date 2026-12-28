@@ -4,13 +4,15 @@
     assert response.json() == {"status": "ok"}
 
 
-def test_login_local_est_clair_sur_absence_auth_et_charge_le_logo_transparent(client):
+def test_login_local_redirige_vers_app_sans_formulaire_auth(client):
     response = client.get("/login")
     assert response.status_code == 200
+    assert response.history and response.history[0].status_code == 307
+    assert str(response.url).endswith("/app")
     assert 'id="api-key"' not in response.text
     assert 'type="password"' not in response.text
-    assert "HttpOnly" in response.text
-    assert "/static/vistara-login.svg" in response.text
+    assert 'id="content"' in response.text
+    assert client.get("/static/vistara-sidebar.svg").status_code == 200
     assert client.get("/static/echarts.min.js").status_code == 200
     assert client.get("/static/gsap.min.js").status_code == 200
 
