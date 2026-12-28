@@ -491,10 +491,10 @@ async function renderLine(){
     '<section class="line-stage panel">' +
       '<header class="line-stage-head"><div><span class="eyebrow">VISTARA INDUSTRIA - CONTROLE QUALITE</span><h2 id="line-status">En attente d’une source caméra</h2><p id="line-substatus">Connectez un téléphone pour afficher son flux JPEG réel sur cette station.</p></div>' +
       '<div class="line-stage-actions"><span class="line-state-pill"><i></i><span id="line-pipeline-badge">Mod\u00e8le non sélectionné</span></span><button class="btn" data-action="line-connect-phone">Connecter mon téléphone</button><button class="btn secondary" data-action="line-pause" disabled>Pause</button><button class="btn danger" data-action="line-disconnect-phone" disabled>Arrêter le flux</button></div></header>' +
-      '<div class="line-caméra-strip"><div class="line-caméra-scréén"><img id="line-live-preview" alt="Flux caméra réel du téléphone" hidden><img id="line-ghost-frame" alt="Image précédente, cadre fantôme" hidden><span id="line-live-empty">Aperçu en attente du téléphone</span><span class="line-live-label">CAMERA MOBILE - JPEG / 3 FPS</span></div><div class="line-caméra-readout"><span class="eyebrow">ACQUISITION</span><strong id="line-frame-count">0</strong><span>images reçues</span><div class="line-readout-rule"></div><strong id="line-verdict-count">0</strong><span>analyses réelles</span><div class="line-readout-rule"></div><strong id="line-defect-count">0</strong><span>anomalies signalées</span><button class="btn ghost" data-action="line-ghost-toggle" hidden>Cadre fantôme désactivé</button></div></div>' +
+      '<div class="line-camera-strip"><div class="line-camera-screen"><img id="line-live-preview" alt="Flux caméra réel du téléphone" hidden><img id="line-ghost-frame" alt="Image précédente, cadre fantôme" hidden><span id="line-live-empty">Aperçu en attente du téléphone</span><span class="line-live-label">CAMERA MOBILE · JPEG / 3 FPS</span></div><div class="line-camera-readout"><div class="line-counter-card"><span>Images reçues</span><strong id="line-frame-count">0</strong></div><div class="line-counter-card"><span>Analyses réelles</span><strong id="line-verdict-count">0</strong></div><div class="line-counter-card"><span>Anomalies</span><strong id="line-defect-count">0</strong></div><button class="btn ghost" data-action="line-ghost-toggle" hidden>Cadre fantôme désactivé</button></div></div>' +
       '<div class="line-factory"><div class="line-zone-labels"><span><b>01</b> Alimentation</span><span><b>02</b> Capture optique</span><span><b>03</b> Analyse PatchCore</span><span><b>04</b> Sortie contrôlée</span></div>' +
         '<div class="line-gantry"><span class="line-gantry-top"><i></i> PORTIQUE DE SCAN</span><span class="line-gantry-leg left"></span><span class="line-gantry-leg right"></span><span class="line-scan-beam"></span></div>' +
-        '<div class="line-track"><div class="line-track-surface"><div class="line-rollers" aria-hidden="true"></div><div class="line-captured-pieces" id="line-captured-pieces"><p id="line-captured-empty">Les pièces apparaissent ici après une capture réelle depuis le téléphone.</p></div></div><div class="line-rail top"></div><div class="line-rail bottom"></div><div class="line-track-foot foot-left"></div><div class="line-track-foot foot-right"></div></div>' +
+        '<div class="line-track"><div class="line-track-surface"><div class="line-rollers" aria-hidden="true"></div><div class="line-captured-pieces" id="line-captured-pieces"></div></div><div class="line-rail top"></div><div class="line-rail bottom"></div><div class="line-track-foot foot-left"></div><div class="line-track-foot foot-right"></div></div>' +
         '<div class="line-flow-foot"><span>ENTRÉE - pièce observée</span><span>Controle séquentiel - une inférence - la fois</span><span>SORTIE - conforme / revue requise</span></div></div></section>' +
     '<section class="line-selection-card panel"><div class="line-selection-copy"><span class="eyebrow">PIECE DE LA LIGNE</span><h3>Inspection active</h3><p id="line-model-note">' + (objectOptions ? "Chaque objet utilise sa mémoire PatchCore et son seuil dédiés." : "Aucune mémoire PatchCore dédiée n’est encore disponible.") + '</p></div><label class="field">Mémoire de référence<select id="line-object"><option value="">Choisir une pièce entraînée</option>' + objectOptions + '</select></label><div class="line-selection-actions"><button class="btn accent" data-action="line-inspect" disabled>Demarrer l’inspection</button><button class="btn secondary" data-action="line-capture" disabled>Capturer la pièce</button><button class="btn danger" data-action="line-stop" disabled>Arrêter</button></div></section>' +
     '<div class="line-workbench"><section class="panel"><div class="panel-head"><div><span class="eyebrow">MÉMOIRE D’OBJET</span><h3>Apprentissage progressif</h3></div><span class="badge neutral">1 - 20 photos</span></div><p class="muted small">Une photo nette suffit pour créer une première mémoire. Ajoutez les photos progressivement; la 21e est refusée.</p><label class="field">Nom de la pièce<input id="line-training-name" maxlength="80" placeholder="Clou galvanisé"></label><div class="line-training-preview" id="line-training-preview"><span>Le flux réel du téléphone apparaîtra ici.</span></div><div class="line-training-actions"><button id="line-training-start" class="btn secondary" data-action="line-training-start" disabled>Creer l’échantillon</button><button id="line-training-keep" class="btn secondary" data-action="line-training-keep" disabled>Garder la photo</button><button id="line-training-finish" class="btn accent" data-action="line-training-finish" disabled>Lancer le test</button><strong id="line-training-count">0 / 20 - 20 restantes</strong></div><p class="muted small" id="line-training-status">En attente du téléphone.</p></section>' +
@@ -506,6 +506,7 @@ function lineConnectModal(){
   $("#modal-body").innerHTML =
     '<section class="panel"><p>Scannez le QR code avec votre téléphone. Cloudflare Quick Tunnel fournit une URL HTTPS publique variable; aucun certificat ne doit etre installé sur le téléphone. En mode LAN, les deux appareils doivent etre sur le même réseau.</p>' +
     '<label class="field">IPv4 du PC <span class="muted small">(mode LAN uniquement)</span><input id="line-phone-host" inputmode="decimal" placeholder="ex. 192.168.137.1" autocomplete="off"></label>' +
+    '<label class="field">Nom de la station associée <span class="muted small">(facultatif)</span><input id="line-station-name" maxlength="200" placeholder="ex. Ligne de contrôle qualité"></label>' +
     '<div class="toolbar" style="margin-top:12px"><button class="btn accent" data-action="line-create-session">Creer le QR code - valable 15 min</button></div>' +
     '<div id="line-qr-result" aria-live="polite"></div></section>';
   $("#modal").showModal();
@@ -520,22 +521,23 @@ function renderLineCaptures(captures = state.line.captures || []){
     belt.querySelectorAll(".line-captured-piece").forEach(node => node.remove());
     return;
   }
-  host.innerHTML = captures.map(item =>
-    '<article class="line-capture-row"><img src="' + esc(item.image_url) + '" alt="Capture réelle de ' + esc(item.object_name) + '">' +
-    '<div><strong>#' + esc(item.inspection_id) + ' - ' + esc(item.object_name) + '</strong><span>' +
-    esc(item.verdict === "anomaly" ? "Anomalie signalée" : "Aspect conforme") + ' - score ' +
-    esc(Number(item.score).toFixed(4)) + ' - seuil ' + esc(Number(item.threshold).toFixed(4)) +
-    '</span></div></article>'
-  ).join("");
+  host.innerHTML = captures.map(item => {
+    const score = item.score == null || !Number.isFinite(Number(item.score)) ? "Score indisponible" :
+      (item.detector === "YOLO11" ? "Confiance max " : "Score ") + Number(item.score).toFixed(4);
+    const time = item.occurred_at ? new Date(item.occurred_at).toLocaleTimeString("fr-FR", {hour:"2-digit",minute:"2-digit",second:"2-digit"}) : "Heure indisponible";
+    return '<article class="line-capture-row"><img src="' + esc(item.image_url) + '" alt="Capture réelle de ' + esc(item.object_name) + '">' +
+      '<div><strong>#' + esc(item.inspection_id) + ' - ' + esc(item.object_name) + '</strong><span>' +
+      esc(item.detector || "Analyse") + ' · ' + esc(item.verdict === "anomaly" ? "Anomalie" : "Conforme") +
+      ' · ' + esc(score) + ' · ' + esc(time) + '</span></div></article>';
+  }).join("");
   belt.querySelectorAll(".line-captured-piece").forEach(node => node.remove());
   if (empty) empty.hidden = true;
   captures.slice(-8).forEach((item, index, recent) => {
     const card = document.createElement("article");
     card.className = "line-captured-piece " + (item.verdict === "anomaly" ? "is-anomaly" : "is-normal");
     card.style.setProperty("--piece-position", String(index));
-    card.innerHTML = '<img src="' + esc(item.image_url) + '" alt="Piece réelle ' + esc(item.object_name) + '">' +
-      '<span class="line-piece-name">' + esc(item.object_name) + '</span><span class="line-piece-verdict">' +
-      esc(item.verdict === "anomaly" ? "REVUE" : "CONFORME") + '</span>';
+    card.setAttribute("aria-label", item.object_name + " · " + (item.verdict === "anomaly" ? "anomalie" : "conforme"));
+    card.innerHTML = '<img src="' + esc(item.image_url) + '" alt="Miniature de pièce contrôlée">';
     belt.append(card);
   });
 }
@@ -587,13 +589,41 @@ function connectLineControl(token){
     if (message.type === "ready") {
       $("#line-status").textContent = "Session PC connectée";
       state.line.frames = message.frames || 0;
+      state.line.verdicts = message.verdicts || 0;
+      state.line.defects = message.defects || 0;
       $("#line-frame-count").textContent = num(state.line.frames);
+      $("#line-verdict-count").textContent = num(state.line.verdicts);
+      $("#line-defect-count").textContent = num(state.line.defects);
     }
     if (message.type === "phone_connected") {
-      $("#line-status").textContent = "Telephone connecté - flux prêt";
-      $("#line-substatus").textContent = "Le PC reçoit les images caméra JPEG du téléphone - 3 images/s.";
+      $("#line-status").textContent = "Telephone connecté - caméra en attente";
+      $("#line-substatus").textContent = "Connectez la caméra sur le téléphone. Le flux démarre quand l’opérateur lance un apprentissage ou une inspection.";
       $('[data-action="line-pause"]').disabled = false;
       $("#line-training-start").disabled = false;
+    }
+    if (message.type === "camera_status") {
+      $("#line-status").textContent = message.connected ? "Caméra téléphone connectée" : "Caméra téléphone arrêtée";
+      $("#line-substatus").textContent = message.connected
+        ? "Aperçu envoyé au poste seulement pendant un apprentissage ou une inspection."
+        : "Le flux vidéo du téléphone est arrêté.";
+    }
+    if (message.type === "mobile_inspection_result") {
+      const detections = message.detections || {};
+      const defects = detections.results?.defauts || [];
+      state.line.verdicts = message.verdicts ?? (state.line.verdicts + 1);
+      state.line.defects = message.defects ?? (state.line.defects + Number(message.anomaly));
+      const verdictCount = $("#line-verdict-count"), defectCount = $("#line-defect-count");
+      if (verdictCount) verdictCount.textContent = num(state.line.verdicts);
+      if (defectCount) defectCount.textContent = num(state.line.defects);
+      const lineStatus = $("#line-status"), lineSubstatus = $("#line-substatus");
+      const pipelineBadge = $("#line-pipeline-badge");
+      if (pipelineBadge) pipelineBadge.textContent = message.detector || "Pipeline réel";
+      if (lineStatus) lineStatus.textContent = "Inspection mobile #" + message.inspection_id + " terminée";
+      if (lineSubstatus) lineSubstatus.textContent = (message.detector || "Pipeline réel") + " · " + defects.length + " défaut(s) · résultat synchronisé dans l’historique.";
+      loadBase(true).then(() => {
+        refreshLineCaptures();
+        if (["history", "overview", "analytics"].includes(state.page)) renderPage(state.page);
+      }).catch(() => {});
     }
     if (message.type === "phone_disconnected") {
       state.line.capturePending = false;
@@ -920,7 +950,7 @@ document.addEventListener('click',async(event)=>{
       if(!target){notify('Zone du QR code introuvable. Fermez puis rouvrez la fen-tre.',true);return}
       b.disabled=true;target.innerHTML='<div class="notice">Creation de l invitation temporaire-</div>';
       try{
-        const session=await api('/mobile/sessions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone_host:host||''})});
+        const session=await api('/mobile/sessions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone_host:host||'',station_name:$('#line-station-name')?.value.trim()||''})});
         if(!session?.token||!session.url||!session.qr_url)throw new Error('Le backend a renvoy- une session incompl-te.');
         state.line.session=session;state.line.captures=[];state.line.capturePending=false;$('[data-action="line-disconnect-phone"]').disabled=false;
         const tlsNote=session.connection_mode==='cloudflare'?'Aucune installation de certificat sur le telephone n est requise.':'Le mode LAN HTTPS peut demander d-accepter le certificat local sur le telephone.';

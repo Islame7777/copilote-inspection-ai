@@ -356,11 +356,10 @@ async def local_origin_protection(request: Request, call_next):
 
 
 def mobile_gateway_guard(request: Request) -> bool:
-    """Normalize only a valid GET /mobile/<token> request from its session gateway."""
-    if request.method != "GET":
-        return False
-    match = re.fullmatch(r"/mobile/([A-Za-z0-9_-]{43})", request.url.path)
-    if not match:
+    """Normalize only session-bound mobile page, status and analysis requests."""
+    match = re.fullmatch(r"/mobile/([A-Za-z0-9_-]{43})(?:/(status|analyze))?", request.url.path)
+    if not match or (request.method, match.group(2)) not in {
+            ("GET", None), ("GET", "status"), ("POST", "analyze")}:
         return False
     token = match.group(1)
     host = request.headers.get("host", "")
@@ -672,11 +671,14 @@ def create_mobile_session(payload: dict):
             MOBILE_SESSIONS.pop(key, None)
         if len(MOBILE_SESSIONS) >= 8:
             raise HTTPException(status_code=429, detail="Trop de sessions téléphone actives.")
+        station_name = str(payload.get("station_name", "")).strip()[:200] or None
         MOBILE_SESSIONS[token] = {"expires_at": now + MOBILE_SESSION_TTL_SECONDS,
                                   "id": str(uuid.uuid4()),
+                                  "station_name": station_name,
                                   "phone_url": phone_url,
                                   "phone_host": phone_host, "gateway_host": gateway_host,
                                   "gateway_origin": gateway_origin, "phone": None, "control": None,
+                                  "camera_connected": False,
                                   "latest_frame": None, "frames": 0, "paused": False,
                                   "training": None, "inspection_object": None,
                                   "capture_requested_id": None,
@@ -685,6 +687,64 @@ def create_mobile_session(payload: dict):
             "qr_url": f"/mobile/sessions/{token}/qr.png",
             "connection_mode": "cloudflare" if public_base else "lan",
             "expires_in": MOBILE_SESSION_TTL_SECONDS}
+
+
+@app.get("/mobile/sessions/{token}/status")
+def mobile_session_status(token: str):
+    session = _get_mobile_session(token)
+    if not session:
+        raise HTTPException(status_code=410, detail="Invitation téléphone expirée.")
+    return {"session_id": session["id"], "station_name": session.get("station_name"),
+            "phone_connected": session.get("phone") is not None,
+            "camera_connected": bool(session.get("camera_connected")),
+            "desktop_connected": session.get("control") is not None,
+            "camera_frames_received": int(session.get("frames", 0)),
+            "inspection_active": bool(session.get("inspection_object") or session.get("training")),
+            "stream_requested": bool(session.get("inspection_object") or session.get("training")),
+            "paused": bool(session.get("paused"))}
+
+
+@app.get("/mobile/{token}/status", include_in_schema=False)
+def mobile_public_session_status(token: str):
+    return mobile_session_status(token)
+
+
+@app.post("/mobile/{token}/analyze", include_in_schema=False)
+def mobile_analyze_selected_photo(token: str, image: UploadFile = File(...),
+                                  piece_type: PieceType = Form(PieceType.surface_acier),
+                                  equipment_name: str | None = Form(None),
+                                  db: Session = Depends(get_db)):
+    session = _get_mobile_session(token)
+    if not session:
+        raise HTTPException(status_code=410, detail="Invitation téléphone expirée.")
+    result = create_inspection(image=image, audio=None, piece_type=piece_type,
+        equipment_name=(equipment_name or session.get("station_name")),
+        description="Analyse envoyée depuis la galerie mobile Vistara.",
+        provenance="non_verifiee", image_source="operateur", dataset_label=None,
+        dataset_split=None, db=db)
+    db.add(models.ProcessingEvent(correlation_id=session["id"],
+        inspection_id=result["id"], event_type="mobile_photo_analyzed",
+        details={"inspection_id": result["id"], "detector": result["detections"].get("detector")}))
+    db.commit()
+    detections = result["detections"]
+    defects = (detections.get("results") or {}).get("defauts") or []
+    anomaly = bool(detections.get("is_anomaly")) or detections.get("prediction") == "anomaly" or bool(defects)
+    session["verdicts"] += 1
+    session["defects"] += int(anomaly)
+    score = detections.get("image_score")
+    if score is None and defects:
+        score = max((item.get("confiance") for item in defects
+                     if isinstance(item.get("confiance"), (int, float))), default=None)
+    control_loop = session.get("control_loop")
+    if session.get("control") and control_loop and control_loop.is_running():
+        asyncio.run_coroutine_threadsafe(_mobile_control_send(session, {
+            "type": "mobile_inspection_result", "inspection_id": result["id"],
+            "detector": result["detections"].get("detector"),
+            "detections": result["detections"], "status": result.get("status"),
+            "anomaly": anomaly, "score": score, "verdicts": session["verdicts"],
+            "defects": session["defects"],
+        }), control_loop)
+    return result
 
 
 @app.get("/mobile/sessions/{token}/qr.png", include_in_schema=False)
@@ -745,16 +805,43 @@ def mobile_session_captures(token: str, db: Session = Depends(get_db)):
     if not session:
         raise HTTPException(status_code=410, detail="Invitation téléphone expirée.")
     events = (db.query(models.ProcessingEvent)
-              .filter_by(correlation_id=session["id"], event_type="line_piece_captured")
+              .filter(models.ProcessingEvent.correlation_id == session["id"],
+                      models.ProcessingEvent.event_type.in_(("line_piece_captured", "mobile_photo_analyzed")))
               .order_by(models.ProcessingEvent.id.asc()).all())
     rows = []
     for event in events:
         details = event.details or {}
+        inspection_id = event.inspection_id or details.get("inspection_id")
+        if event.event_type == "mobile_photo_analyzed":
+            inspection = db.get(models.Inspection, inspection_id)
+            if not inspection:
+                continue
+            detections = inspection.detections or {}
+            detector = detections.get("detector", "Analyse")
+            results = detections.get("results") or {}
+            defects = results.get("defauts") or []
+            is_patchcore_anomaly = bool(detections.get("is_anomaly")) or detections.get("prediction") == "anomaly"
+            score = detections.get("image_score")
+            if score is None and defects:
+                score = max((item.get("confiance") for item in defects
+                             if isinstance(item.get("confiance"), (int, float))), default=None)
+            context = (db.query(models.InspectionContext)
+                       .filter_by(inspection_id=inspection_id).first())
+            rows.append({"inspection_id": inspection_id,
+                         "object_name": context.equipment_name if context else "Pièce mobile",
+                         "detector": detector, "defect_count": len(defects),
+                         "score": score, "threshold": detections.get("threshold"),
+                         "verdict": "anomaly" if is_patchcore_anomaly or defects else "normal",
+                         "occurred_at": event.occurred_at.isoformat() if event.occurred_at else None,
+                         "image_url": f"/mobile/sessions/{token}/captures/{inspection_id}/image"})
+            continue
         rows.append({"inspection_id": details.get("inspection_id"),
                      "object_id": details.get("object_id"),
                      "object_name": details.get("object_name"),
                      "score": details.get("score"), "threshold": details.get("threshold"),
-                     "verdict": details.get("verdict"),
+                     "verdict": details.get("verdict"), "detector": details.get("detector", "PatchCore"),
+                     "defect_count": int(details.get("verdict") == "anomaly"),
+                     "occurred_at": event.occurred_at.isoformat() if event.occurred_at else None,
                      "image_url": f"/mobile/sessions/{token}/captures/{details.get('inspection_id')}/image"})
     return {"captures": rows}
 
@@ -765,13 +852,14 @@ def mobile_session_capture_image(token: str, inspection_id: int, db: Session = D
     if not session:
         raise HTTPException(status_code=410, detail="Invitation téléphone expirée.")
     event = (db.query(models.ProcessingEvent)
-             .filter_by(correlation_id=session["id"], event_type="line_piece_captured")
-             .all())
-    details = next(((row.details or {}) for row in event
-                    if (row.details or {}).get("inspection_id") == inspection_id), None)
-    if not details:
+             .filter(models.ProcessingEvent.correlation_id == session["id"],
+                     models.ProcessingEvent.inspection_id == inspection_id,
+                     models.ProcessingEvent.event_type.in_(("line_piece_captured", "mobile_photo_analyzed")))
+             .first())
+    inspection = db.get(models.Inspection, inspection_id) if event else None
+    if not event or not inspection:
         raise HTTPException(status_code=404, detail="Capture introuvable pour cette session.")
-    path = Path(str(details.get("image_path", ""))).resolve()
+    path = Path(inspection.image_path).resolve()
     try:
         path.relative_to(UPLOAD_DIR.resolve())
     except ValueError:
@@ -833,17 +921,12 @@ async def _mobile_control_send(session: dict, payload, binary: bool = False):
 def mobile_camera_page(token: str):
     if not _get_mobile_session(token):
         raise HTTPException(status_code=410, detail="Cette invitation téléphone a expiré.")
-    token_js = json.dumps(token)
-    return HTMLResponse(f"""<!doctype html><html lang=fr><meta charset=utf-8>
-<meta name=viewport content="width=device-width,initial-scale=1"><meta name=theme-color content=#3A1F3D>
-<title>Caméra Vistara</title><style>*{{box-sizing:border-box}}body{{margin:0;padding:18px;background:#FBF7EF;color:#29242B;font:16px system-ui}}main{{max-width:620px;margin:auto}}h1{{color:#3A1F3D}}video{{width:100%;max-height:60vh;object-fit:cover;background:#201a20;border-radius:14px}}button{{padding:13px 18px;border:0;border-radius:11px;background:#3A1F3D;color:white;font-weight:700}}#status{{padding:10px;border-radius:9px;background:#eee7db}}small{{color:#665d68}}</style>
-<main><h1>Caméra Vistara</h1><p>Images envoyées au PC via une connexion HTTPS sécurisée.</p>
-<video id=v autoplay muted playsinline></video><p id=status>Prêt à demander l’accès caméra.</p>
-<button id=start>Connecter la caméra</button> <button id=stop disabled>Arrêter</button><p><small>L’invitation expire après quinze minutes.</small></p></main><script>
-const token={token_js},video=document.querySelector('#v'),status=document.querySelector('#status');let stream=null,socket=null,timer=null,pending=false;
-document.querySelector('#start').onclick=async()=>{{try{{if(!navigator.mediaDevices?.getUserMedia)throw new Error('Caméra indisponible : ouvrez cette page en HTTPS.');stream=await navigator.mediaDevices.getUserMedia({{video:{{facingMode:'environment',width:{{ideal:1280}}}},audio:false}});video.srcObject=stream;await video.play();const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');socket=new WebSocket('wss://'+location.host+'/ws/mobile/phone/'+token);socket.binaryType='arraybuffer';socket.onopen=()=>{{status.textContent='Connecté au PC · 3 images JPEG/s';document.querySelector('#start').disabled=true;document.querySelector('#stop').disabled=false;timer=setInterval(()=>{{if(pending||socket.readyState!==WebSocket.OPEN||!video.videoWidth)return;pending=true;canvas.width=Math.min(1280,video.videoWidth);canvas.height=Math.round(video.videoHeight*canvas.width/video.videoWidth);ctx.drawImage(video,0,0,canvas.width,canvas.height);canvas.toBlob(blob=>{{if(blob&&socket.readyState===WebSocket.OPEN)socket.send(blob);else pending=false}},'image/jpeg',.74)}},333)}};socket.onmessage=e=>{{try{{const m=JSON.parse(e.data);if(m.type==='frame_ack')pending=false;if(m.type==='expired'){{status.textContent='Invitation expirée. Créez un nouveau QR code.';stop()}}}}catch{{}}}};socket.onerror=()=>status.textContent='Connexion WebSocket impossible. Vérifiez Internet et le QR code.';socket.onclose=e=>{{pending=false;if(e.code===4408||e.reason.includes('expir'))status.textContent='Invitation expirée. Créez un nouveau QR code.';else if(e.code===4403)status.textContent='Invitation refusée ou origine non autorisée.';else status.textContent='Connexion fermée. Vérifiez le réseau puis réessayez.'}}}}catch(e){{status.textContent=e.name==='NotAllowedError'?'Accès caméra refusé. Autorisez la caméra dans le navigateur.':e.name==='NotFoundError'?'Aucune caméra disponible.':'Erreur caméra : '+e.message}}}};
-function stop(){{clearInterval(timer);timer=null;stream?.getTracks().forEach(t=>t.stop());stream=null;if(socket?.readyState<2)socket.close();document.querySelector('#start').disabled=false;document.querySelector('#stop').disabled=true}}document.querySelector('#stop').onclick=stop;window.onpagehide=stop;
-</script></html>""")
+    html = (STATIC_DIR / "mobile.html").read_text(encoding="utf-8")
+    session = _get_mobile_session(token)
+    html = html.replace("__VISTARA_TOKEN__", json.dumps(token))
+    station_json = json.dumps(session.get("station_name") or "Station non renseignée").replace("<", "\\u003c")
+    html = html.replace("__VISTARA_STATION__", station_json)
+    return HTMLResponse(html)
 
 
 @app.websocket("/ws/mobile/phone/{token}")
@@ -863,7 +946,22 @@ async def mobile_phone_socket(websocket: WebSocket, token: str):
                 await websocket.send_json({"type": "expired"})
                 await websocket.close(code=4408, reason="Invitation expirée")
                 break
-            payload = await websocket.receive_bytes()
+            incoming = await websocket.receive()
+            if incoming.get("type") == "websocket.disconnect":
+                break
+            if incoming.get("text") is not None:
+                try:
+                    message = json.loads(incoming["text"])
+                except (TypeError, json.JSONDecodeError):
+                    continue
+                if message.get("type") == "camera_state":
+                    session["camera_connected"] = bool(message.get("connected"))
+                    await _mobile_control_send(session, {"type": "camera_status",
+                        "connected": session["camera_connected"]})
+                continue
+            payload = incoming.get("bytes")
+            if payload is None:
+                continue
             if len(payload) > 2 * 1024 * 1024:
                 await websocket.send_json({"type": "frame_ack", "accepted": False, "reason": "jpeg_trop_volumineux"})
                 continue
@@ -917,8 +1015,10 @@ async def mobile_phone_socket(websocket: WebSocket, token: str):
     finally:
         if session.get("phone") is websocket:
             session["phone"] = None
+            session["camera_connected"] = False
             session["capture_requested_id"] = None
             try:
+                await _mobile_control_send(session, {"type": "camera_status", "connected": False})
                 await _mobile_control_send(session, {"type": "phone_disconnected"})
             except Exception:
                 session["control"] = None
@@ -937,9 +1037,11 @@ async def mobile_control_socket(websocket: WebSocket, token: str):
         return
     await websocket.accept()
     session["control"] = websocket
+    session["control_loop"] = asyncio.get_running_loop()
     session["control_send_lock"] = asyncio.Lock()
     try:
-        await _mobile_control_send(session, {"type": "ready", "frames": session["frames"]})
+        await _mobile_control_send(session, {"type": "ready", "frames": session["frames"],
+            "verdicts": session["verdicts"], "defects": session["defects"]})
         if session.get("phone"):
             await _mobile_control_send(session, {"type": "phone_connected"})
         while True:
@@ -1045,6 +1147,7 @@ async def mobile_control_socket(websocket: WebSocket, token: str):
     finally:
         if session.get("control") is websocket:
             session["control"] = None
+            session["control_loop"] = None
 
 
 @app.get("/", include_in_schema=False)

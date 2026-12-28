@@ -114,6 +114,41 @@ Le backend attend les poids déjà présents dans le dépôt monté : `data/best
 
 Les fichiers audio acceptés sont WAV, MP3, M4A/MP4, FLAC, OGG, OPUS, WebM et AAC. Taille maximale : 25 Mio. Images : 20 Mio. Documents : 20 Mio, PDF/TXT/Markdown.
 
+## Inspection mobile par QR
+
+La page `/mobile/{token}` est l’interface opérateur mobile officielle. Le QR associe une session temporaire de 15 minutes à une station facultative. Le listener Nginx du tunnel autorise uniquement la page, son statut tokenisé, l’analyse tokenisée des images et le WebSocket téléphone; les autres routes restent bloquées. Les limites de taille Nginx et backend couvrent une image de 20 Mio avec son formulaire multipart.
+
+```mermaid
+flowchart LR
+  QR[QR de session] --> PHONE[Page mobile Vistara]
+  PHONE -->|WebSocket, aperçu JPEG| DESKTOP[Supervision desktop]
+  PHONE -->|captures locales, IndexedDB| GALLERY[Galerie téléphone]
+  GALLERY -->|photos cochées seulement| NGINX[Nginx, routes du jeton]
+  NGINX --> INSPECTION[Pipeline /inspections existant]
+  INSPECTION --> MODEL[YOLO11 ou PatchCore selon la pièce]
+  MODEL --> DB[(PostgreSQL)]
+  DB --> DESKTOP
+```
+
+![Interface mobile Vistara](docs/images/mobile-interface.png)
+
+La caméra arrière démarre après le clic de l’opérateur. Son aperçu arrive au poste à 3 JPEG/s; ces trames ne sont pas enregistrées comme inspections. Les captures manuelles restent dans IndexedDB sur le téléphone. La galerie envoie uniquement les photos cochées vers le pipeline `/inspections` existant : surface acier avec YOLO11, écrou métallique avec PatchCore. Les inspections persistées apparaissent dans l’historique et dans la supervision desktop, avec miniature, nom réel du détecteur, verdict, score disponible et heure. La suppression d’une photo locale ne supprime pas une inspection persistée.
+
+Backend, connexion téléphone, caméra et supervision desktop ont des statuts distincts. Le projet ne reçoit pas de télémétrie matérielle de tapis roulant; son état reste donc indiqué comme indisponible. Aucun résultat de modèle n’est simulé. Le navigateur de capture utilisé pour la capture ci-dessus ne fournit pas de caméra physique; l’aperçu mobile réel n’a pas été validé sur téléphone dans cette révision.
+
+La cause de l’erreur JSON de démo était le routage Nginx : `/status` et `/analyze` recevaient une page 404 HTML. Les routes exactes par jeton sont maintenant autorisées, avec une limite multipart adaptée; l’interface affiche une erreur de routage explicite si le serveur répond encore en HTML.
+
+Pour lancer le tunnel mobile sous Windows, suivre [`README-mobile-tunnel.md`](README-mobile-tunnel.md) et exécuter `scripts/start-mobile-tunnel.ps1`. Le QR et le jeton sont temporaires : ne pas les inclure dans une capture ou un rapport.
+
+Validation reproductible des routes mobile et de la ligne :
+
+```powershell
+cd backend
+..\.venv\Scripts\python.exe -m pytest tests/test_mobile_tunnel.py tests/test_mobile_line.py tests/test_inspections.py -q
+```
+
+Les tests vérifient le routage tokenisé, la persistance des inspections, le nom du détecteur et la remontée desktop. Le détecteur est remplacé par une fixture dans le test d’intégration; l’inférence YOLO11 avec les poids installés et une caméra physique n’a pas été relancée pour cette validation.
+
 ## API principale
 
 | Méthode | Route | Fonction |

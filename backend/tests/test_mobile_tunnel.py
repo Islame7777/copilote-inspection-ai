@@ -52,12 +52,18 @@ def test_session_uses_configured_public_url_and_qr(client, monkeypatch):
 
 
 def test_public_mobile_page_is_bound_to_allowed_host(client, monkeypatch):
-    session = create_public_session(client, monkeypatch)
+    monkeypatch.setattr(main, "MOBILE_PUBLIC_BASE_URL", PUBLIC_BASE)
+    session = client.post("/mobile/sessions", json={"station_name": "Ligne A"}).json()
     headers = {"Host": "127.0.0.1:8080"}
     response = client.get(f"/mobile/{session['token']}", headers=headers)
     assert response.status_code == 200
     assert "navigator.mediaDevices.getUserMedia" in response.text
-    assert "wss://'+location.host" in response.text
+    assert "data:image/svg+xml;base64," in response.text
+    assert "Connecter la caméra" in response.text
+    assert "Analyser les photos sélectionnées" in response.text
+    assert "indexedDB.open" in response.text
+    assert "Ligne A" in response.text
+    assert "wss://'+location.host" not in response.text
 
     rejected = client.get(
         f"/mobile/{session['token']}", headers={"Host": "attacker.invalid"}
@@ -78,6 +84,56 @@ def test_public_websocket_accepts_exact_host_and_origin(client, monkeypatch):
     }
     with client.websocket_connect(f"/ws/mobile/phone/{session['token']}", headers=headers) as ws:
         assert ws.receive_json() == {"type": "ready", "fps": 3}
+        ws.send_json({"type": "camera_state", "connected": True})
+        status = client.get(f"/mobile/sessions/{session['token']}/status").json()
+        assert status["phone_connected"] is True
+        assert status["camera_connected"] is True
+        assert status["station_name"] is None
+
+
+def test_mobile_status_reports_real_desktop_and_station_state(client, monkeypatch):
+    monkeypatch.setattr(main, "MOBILE_PUBLIC_BASE_URL", PUBLIC_BASE)
+    session = client.post("/mobile/sessions", json={"station_name": "Ligne B"}).json()
+    status_url = f"/mobile/sessions/{session['token']}/status"
+    status = client.get(status_url)
+    assert status.status_code == 200
+    assert status.json()["station_name"] == "Ligne B"
+    assert status.json()["phone_connected"] is False
+    assert status.json()["desktop_connected"] is False
+    assert client.delete(f"/mobile/sessions/{session['token']}").status_code == 200
+    assert client.get(status_url).status_code == 410
+
+
+def test_public_mobile_analysis_uses_real_inspection_route_and_session_history(client, monkeypatch):
+    monkeypatch.setattr(main, "MOBILE_PUBLIC_BASE_URL", PUBLIC_BASE)
+    monkeypatch.setattr(main.vision, "detecter", lambda **_kwargs: {
+        "modele": "fixture.onnx", "n_defauts": 1,
+        "defauts": [{"classe": "crazing", "confiance": 0.91, "boite": [2, 3, 20, 24]}],
+    })
+    session = client.post("/mobile/sessions", json={"station_name": "Ligne mobile QA"}).json()
+    image = BytesIO()
+    Image.new("RGB", (80, 60), (120, 130, 140)).save(image, format="JPEG")
+    control_headers = {"Host": "127.0.0.1:8000", "Origin": "http://127.0.0.1:8000"}
+    with client.websocket_connect(f"/ws/mobile/control/{session['token']}", headers=control_headers) as control:
+        assert control.receive_json()["type"] == "ready"
+        response = client.post(f"/mobile/{session['token']}/analyze",
+            headers={"Host": "127.0.0.1:8080", "Origin": PUBLIC_BASE},
+            files={"image": ("piece.jpg", image.getvalue(), "image/jpeg")},
+            data={"piece_type": "surface_acier", "equipment_name": "Ligne mobile QA"})
+        update = control.receive_json()
+        assert update["type"] == "mobile_inspection_result"
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert update["inspection_id"] == result["id"]
+    assert result["detections"]["detector"] == "YOLO11"
+    assert result["detections"]["results"]["defauts"][0]["classe"] == "crazing"
+    saved = client.get(f"/inspections/{result['id']}").json()
+    assert saved["equipment"] == "Ligne mobile QA"
+    captures = client.get(f"/mobile/sessions/{session['token']}/captures").json()["captures"]
+    assert len(captures) == 1
+    assert captures[0]["detector"] == "YOLO11"
+    assert captures[0]["verdict"] == "anomaly"
+    assert client.get(captures[0]["image_url"]).status_code == 200
 
 
 def test_lan_mode_keeps_private_https_gateway(client, monkeypatch):

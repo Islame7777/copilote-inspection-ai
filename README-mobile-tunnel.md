@@ -32,7 +32,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 Le script vérifie Docker, démarre ou reconstruit les seuls services `backend` et `mobile_gateway` avec Compose, lance `cloudflared`, puis lit l’URL Quick Tunnel affichée par Cloudflare. Si `cloudflared.exe` n’est pas dans le `PATH`, le script le télécharge depuis la release officielle GitHub de Cloudflare et exige une signature Authenticode valide dont le signataire indique Cloudflare. Le binaire et les journaux sont rangés dans `.mobile-runtime/`, ignoré par Git.
 
-Après affichage de l’URL `https://…trycloudflare.com`, ouvre `http://127.0.0.1:8000`, va dans « Ligne d’inspection », puis sélectionne « Connecter mon téléphone ». Le backend crée l’invitation de 15 minutes avec cette URL publique. Scanne le QR code depuis le téléphone; accepte l’autorisation caméra et laisse la page ouverte. Le navigateur envoie des JPEG à 3 images/seconde via `wss://`.
+Apres affichage de l URL temporaire, ouvre `http://127.0.0.1:8000`, va dans « Ligne d inspection », puis cree une invitation avec « Connecter mon telephone ». Scanne le QR et autorise la camera. L apercu JPEG arrive au poste a 3 images/s. Les captures manuelles restent dans IndexedDB; seules les photos cochees sont envoyees au pipeline d inspection.
 
 Appuie sur Entrée dans la fenêtre PowerShell pour arrêter `cloudflared`. Le script recrée ensuite uniquement le conteneur backend avec la configuration précédente; il ne supprime aucun conteneur, volume ni donnée. Une interruption PowerShell déclenche aussi le nettoyage du processus tunnel.
 
@@ -56,7 +56,7 @@ Remove-NetFirewallRule -DisplayName 'Vistara Mobile LAN HTTPS'
 ## Sécurité et dépannage
 
 - Le tunnel Quick est temporaire et son adresse change au prochain lancement. Le QR contient l’adresse courante et un jeton aléatoire de 43 caractères, valable 15 minutes; « Révoquer l’invitation » l’invalide immédiatement.
-- Nginx expose via le tunnel uniquement `GET /mobile/<jeton>` et `WS /ws/mobile/phone/<jeton>`. Les routes de gestion, les API, Swagger, analytics et l’interface desktop restent bloquées sur l’entrée publique.
+- Nginx expose `GET /mobile/<jeton>`, `GET /mobile/<jeton>/status`, `POST /mobile/<jeton>/analyze` et `WS /ws/mobile/phone/<jeton>`. Les routes HTTP gardent les en-tetes `Host` et `Origin` pour les controles de session backend; les autres API, Swagger, analytics et l interface desktop restent bloquees. La limite est 21 Mio pour une image backend de 20 Mio avec multipart.
 - Le backend vérifie l’hôte d’origine exact attendu et l’Origin public exact. Il ignore `X-Forwarded-*`; le mode LAN garde ses hôtes/origines propres. Le QR tunnel ne contient jamais une IP privée ni le port 8443.
 - « Docker Desktop / daemon indisponible » : démarre Docker Desktop, attends que le moteur soit prêt, puis relance le script.
 - « Certificat LAN Nginx absent » : fournis `ops/mobile-certs/server.crt` et `server.key` localement. Ne les ajoute pas à Git.
