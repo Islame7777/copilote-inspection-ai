@@ -237,3 +237,7 @@ docker compose -p vistarae2e -f docker-compose.e2e.yml down
 
 **Islame OUHEMMOU** · EMSI · Big Data et IA · Groupe G3<br>
 Cours : « Développement et déploiement d’applications intelligentes » · M. El Bakkali
+
+La supervision desktop agrandit l’image portrait et affiche les boîtes, classes et confiances réellement retournées par YOLO11; PatchCore garde son score, seuil et carte de chaleur. Les six classes YOLO reconnues sont `inclusion`, `patches`, `scratches`, `crazing`, `pitted_surface` et `rolled-in_scale`. Une photo analysée rejoint le tapis avec son verdict; les compteurs sont mis à jour par les réponses réelles du backend. Le bouton **Supprimer** efface uniquement la mémoire PatchCore apprise et ses photos associées, après confirmation; une mémoire utilisée par une session active est protégée.
+
+Pour les défauts YOLO détectés, l’interface interroge le RAG documentaire existant et présente les références retournées. Le corpus configuré comprend le guide acier et les documents OSHA; si aucune référence pertinente n’est trouvée, l’interface affiche « aucune source ». Aucun conseil de cause ou action n’est généré sans source. Une session expirée, invalidée au redémarrage ou dont l’URL publique a changé demande de scanner un nouveau QR; la validation d’hôte et d’origine reste inchangée.

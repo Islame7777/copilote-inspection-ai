@@ -79,7 +79,7 @@ try {
 
     # cloudflared uses its loopback origin address as the origin Host. The backend
     # separately checks the browser Origin against the configured public URL.
-    $arguments = @('tunnel', '--no-autoupdate', '--url', 'http://127.0.0.1:8080')
+    $arguments = @('tunnel', '--no-autoupdate', '--url', 'http://127.0.0.1:8080', '--http-host-header', '127.0.0.1:8080')
     $tunnelProcess = Start-Process -FilePath $exe -ArgumentList $arguments -PassThru -WindowStyle Hidden `
         -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
 

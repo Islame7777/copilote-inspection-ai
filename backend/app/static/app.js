@@ -497,8 +497,8 @@ async function renderLine(){
         '<div class="line-track"><div class="line-track-surface"><div class="line-rollers" aria-hidden="true"></div><div class="line-captured-pieces" id="line-captured-pieces"></div></div><div class="line-rail top"></div><div class="line-rail bottom"></div><div class="line-track-foot foot-left"></div><div class="line-track-foot foot-right"></div></div>' +
         '<div class="line-flow-foot"><span>ENTRÉE - pièce observée</span><span>Controle séquentiel - une inférence - la fois</span><span>SORTIE - conforme / revue requise</span></div></div></section>' +
     '<section class="line-selection-card panel"><div class="line-selection-copy"><span class="eyebrow">PIECE DE LA LIGNE</span><h3>Inspection active</h3><p id="line-model-note">' + (objectOptions ? "Chaque objet utilise sa mémoire PatchCore et son seuil dédiés." : "Aucune mémoire PatchCore dédiée n’est encore disponible.") + '</p></div><label class="field">Mémoire de référence<select id="line-object"><option value="">Choisir une pièce entraînée</option>' + objectOptions + '</select></label><div class="line-selection-actions"><button class="btn accent" data-action="line-inspect" disabled>Demarrer l’inspection</button><button class="btn secondary" data-action="line-capture" disabled>Capturer la pièce</button><button class="btn danger" data-action="line-stop" disabled>Arrêter</button></div></section>' +
-    '<div class="line-workbench"><section class="panel"><div class="panel-head"><div><span class="eyebrow">MÉMOIRE D’OBJET</span><h3>Apprentissage progressif</h3></div><span class="badge neutral">1 - 20 photos</span></div><p class="muted small">Une photo nette suffit pour créer une première mémoire. Ajoutez les photos progressivement; la 21e est refusée.</p><label class="field">Nom de la pièce<input id="line-training-name" maxlength="80" placeholder="Clou galvanisé"></label><div class="line-training-preview" id="line-training-preview"><span>Le flux réel du téléphone apparaîtra ici.</span></div><div class="line-training-actions"><button id="line-training-start" class="btn secondary" data-action="line-training-start" disabled>Creer l’échantillon</button><button id="line-training-keep" class="btn secondary" data-action="line-training-keep" disabled>Garder la photo</button><button id="line-training-finish" class="btn accent" data-action="line-training-finish" disabled>Lancer le test</button><strong id="line-training-count">0 / 20 - 20 restantes</strong></div><p class="muted small" id="line-training-status">En attente du téléphone.</p></section>' +
-    '<section class="panel"><div class="panel-head"><div><span class="eyebrow">ANALYSE REELLE</span><h3>Verdict et zone inspectée</h3></div><strong id="line-last-verdict">Aucune analyse</strong></div><div class="line-result"><img id="line-heatmap" alt="Carte de chaleur réelle PatchCore" hidden><div id="line-result-copy" class="muted small">Choisissez une mémoire entraînée, puis démarrez l’inspection.</div></div><div id="line-human-review" hidden style="margin-top:14px"><p class="muted small">La revue humaine est enregistrée - côté du verdict modèle.</p><div class="toolbar"><button class="btn secondary" data-action="line-human-mode">Humain contre IA</button><button class="btn secondary" data-action="line-human-normal" hidden>Humain : normale</button><button class="btn secondary" data-action="line-human-anomaly" hidden>Humain : anomalie</button><button class="btn danger" data-action="line-false-alert" hidden>Fausse alerte</button></div><span id="line-human-status" class="muted small"></span></div></section></div>' +
+    '<div class="line-workbench"><section class="panel"><div class="panel-head"><div><span class="eyebrow">MÉMOIRE D’OBJET</span><h3>Apprentissage progressif</h3></div><span class="badge neutral">1 - 20 photos</span></div><p class="muted small">Une photo nette suffit pour créer une première mémoire. Ajoutez les photos progressivement; la 21e est refusée.</p><label class="field">Nom de la pièce<input id="line-training-name" maxlength="80" placeholder="Clou galvanisé"></label><div class="line-training-preview" id="line-training-preview"><span>Le flux réel du téléphone apparaîtra ici.</span></div><div class="line-training-actions"><button id="line-training-start" class="btn secondary" data-action="line-training-start" disabled>Creer l’échantillon</button><button id="line-training-keep" class="btn secondary" data-action="line-training-keep" disabled>Garder la photo</button><button id="line-training-finish" class="btn accent" data-action="line-training-finish" disabled>Lancer le test</button><button class="btn danger" data-action="line-delete-object" disabled>Supprimer</button><strong id="line-training-count">0 / 20 - 20 restantes</strong></div><p class="muted small" id="line-training-status">En attente du téléphone.</p></section>' +
+    '<section class="panel"><div class="panel-head"><div><span class="eyebrow">ANALYSE REELLE</span><h3>Verdict et zone inspectée</h3></div><strong id="line-last-verdict">Aucune analyse</strong></div><div class="line-result"><div class="line-mobile-photo-stage" id="line-mobile-photo-stage" hidden><img id="line-mobile-photo" alt="Photo réellement analysée"><canvas id="line-mobile-photo-boxes"></canvas></div><img id="line-heatmap" alt="Carte de chaleur réelle PatchCore" hidden><div id="line-result-copy" class="muted small">Choisissez une mémoire entraînée, puis démarrez l’inspection.</div></div><div id="line-human-review" hidden style="margin-top:14px"><p class="muted small">La revue humaine est enregistrée - côté du verdict modèle.</p><div class="toolbar"><button class="btn secondary" data-action="line-human-mode">Humain contre IA</button><button class="btn secondary" data-action="line-human-normal" hidden>Humain : normale</button><button class="btn secondary" data-action="line-human-anomaly" hidden>Humain : anomalie</button><button class="btn danger" data-action="line-false-alert" hidden>Fausse alerte</button></div><span id="line-human-status" class="muted small"></span></div></section></div>' +
     '<section class="panel line-capture-log"><div class="panel-head"><div><span class="eyebrow">PIECES CAPTUREES</span><h3>Historique de cette session</h3></div><span class="muted small">Photos et verdicts persistées dans la base de données</span></div><div class="line-capture-list" id="line-capture-list"><p class="muted small">Aucune pièce capturée dans cette session.</p></div></section>';
 }
 function lineConnectModal(){
@@ -537,8 +537,9 @@ function renderLineCaptures(captures = state.line.captures || []){
     card.className = "line-captured-piece " + (item.verdict === "anomaly" ? "is-anomaly" : "is-normal");
     card.style.setProperty("--piece-position", String(index));
     card.setAttribute("aria-label", item.object_name + " · " + (item.verdict === "anomaly" ? "anomalie" : "conforme"));
-    card.innerHTML = '<img src="' + esc(item.image_url) + '" alt="Miniature de pièce contrôlée">';
+    card.innerHTML = '<img src="' + esc(item.image_url) + '" alt="Miniature de pièce contrôlée"><span class="line-piece-result">' + (item.verdict === "anomaly" ? "Défaut" : "Aucun défaut détecté") + '</span>';
     belt.append(card);
+    belt.scrollTo({left: belt.scrollWidth, behavior: "smooth"});
   });
 }
 async function refreshLineCaptures(){
@@ -577,6 +578,8 @@ function connectLineControl(token){
       image.src = url; image.dataset.url = url; image.hidden = false;
       if (empty) empty.hidden = true;
       state.line.frames++;
+      $("#line-status").textContent = "Caméra téléphone connectée · flux en direct";
+      $("#line-substatus").textContent = "Image réelle reçue de la caméra du téléphone.";
       $("#line-frame-count").textContent = num(state.line.frames);
       const preview = $("#line-training-preview");
       if (preview) preview.innerHTML = '<img src="' + url + '" alt="Image actuelle du flux téléphone"><span>Image actuelle - non conservée</span>';
@@ -618,8 +621,24 @@ function connectLineControl(token){
       const lineStatus = $("#line-status"), lineSubstatus = $("#line-substatus");
       const pipelineBadge = $("#line-pipeline-badge");
       if (pipelineBadge) pipelineBadge.textContent = message.detector || "Pipeline réel";
-      if (lineStatus) lineStatus.textContent = "Inspection mobile #" + message.inspection_id + " terminée";
-      if (lineSubstatus) lineSubstatus.textContent = (message.detector || "Pipeline réel") + " · " + defects.length + " défaut(s) · résultat synchronisé dans l’historique.";
+      const isPatch = message.detector === "PatchCore";
+      const anomaly = isPatch ? (detections.prediction === "anomaly" || detections.is_anomaly) : defects.length > 0;
+      if (lineStatus) lineStatus.textContent = anomaly ? "Défaut détecté" : "Aucun défaut détecté";
+      if (lineSubstatus) lineSubstatus.textContent = (message.detector || "Pipeline réel") + " · inspection #" + message.inspection_id + " · résultat réel.";
+      const verdict = $("#line-last-verdict"), copy = $("#line-result-copy");
+      if (verdict) { verdict.textContent = anomaly ? "Défaut détecté" : "Aucun défaut détecté"; verdict.className = anomaly ? "line-verdict-alert" : "line-verdict-ok"; }
+      const stage = $("#line-mobile-photo-stage"), photo = $("#line-mobile-photo"), canvas = $("#line-mobile-photo-boxes"), heat = $("#line-heatmap");
+      if (heat) heat.hidden = true;
+      if (stage && photo && canvas && message.image_url) {
+        stage.hidden = false; photo.onload = () => { canvas.width = photo.naturalWidth; canvas.height = photo.naturalHeight; drawInspectionBoxes({detections}, canvas); };
+        photo.src = message.image_url + "?inspection=" + message.inspection_id;
+      }
+      if (copy) {
+        const lines = isPatch ? ["<strong>Pipeline :</strong> PatchCore", "<strong>Score :</strong> " + esc(Number(detections.image_score).toFixed(4)), "<strong>Seuil :</strong> " + esc(Number(detections.threshold).toFixed(4))] : ["<strong>Pipeline :</strong> " + esc(message.detector || "Analyse réelle"), defects.length ? defects.map(item => esc(item.classe) + " (" + esc((Number(item.confiance) * 100).toFixed(1)) + " %)").join(" · ") : "Aucun défaut détecté"];
+        const guidance = detections.mobile_defect_guidance || [];
+        const sources = guidance.map(item => "<br><strong>" + esc(item.classe) + " — causes possibles et action :</strong> " + esc(item.guidance?.message || (item.guidance?.sources?.length ? "Sources documentaires disponibles." : "aucune source")) + (item.guidance?.sources?.length ? renderSources(item.guidance.sources) : " <span class=\"muted\">aucune source</span>")).join("");
+        copy.innerHTML = lines.join("<br>") + sources;
+      }
       loadBase(true).then(() => {
         refreshLineCaptures();
         if (["history", "overview", "analytics"].includes(state.page)) renderPage(state.page);
@@ -722,17 +741,17 @@ function connectLineControl(token){
     }
   };
   socket.onerror = () => notify("WebSocket de contrôle indisponible. Vérifiez le backend local.", true);
-  socket.onclose = () => {
-    if (state.line.socket === socket) {
+  socket.onclose = (event) => {
+      if (state.line.socket === socket) {
       state.line.socket = null;
-      if ($("#line-status")) $("#line-status").textContent = "Session de contrôle fermée";
+      if ($("#line-status")) $("#line-status").textContent = (event.code === 4408 || event.code === 4403) ? "Session invalide ou expirée — scannez un nouveau QR code depuis le PC." : "Session de contrôle fermée";
       if ($('[data-action="line-capture"]')) $('[data-action="line-capture"]').disabled = true;
       if ($('[data-action="line-pause"]')) $('[data-action="line-pause"]').disabled = true;
     }
   };
 }
 async function refreshLineObjects(selectedId=''){
-  const result=await api('/patchcore/objects'),select=$('#line-object');if(!select)return;select.innerHTML='<option value="">Choisir une mémoire PatchCore</option>'+(result.objects||[]).map(item=>'<option value="'+esc(item.object_id)+'">'+esc(item.name)+' · seuil '+Number(item.threshold).toFixed(3)+'</option>').join('');if(selectedId)select.value=selectedId;const inspect=$('[data-action="line-inspect"]');if(inspect)inspect.disabled=!select.value
+  const result=await api('/patchcore/objects'),select=$('#line-object');if(!select)return;select.innerHTML='<option value="">Choisir une mémoire PatchCore</option>'+(result.objects||[]).map(item=>'<option value="'+esc(item.object_id)+'">'+esc(item.name)+' · seuil '+Number(item.threshold).toFixed(3)+'</option>').join('');if(selectedId)select.value=selectedId;const inspect=$('[data-action="line-inspect"]'),remove=$('[data-action="line-delete-object"]');if(inspect)inspect.disabled=!select.value;if(remove)remove.disabled=!select.value
 }
 async function listCameras(activeId){
   const select=$('#camera-select');try{const devices=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');select.replaceChildren();devices.forEach((d,i)=>{const o=document.createElement('option');o.value=d.deviceId;o.textContent=d.label||'Camera '+(i+1);o.selected=d.deviceId===activeId;select.append(o)});if(!devices.length)select.innerHTML='<option value="">Aucune camera detectee</option>';select.disabled=devices.length<2}catch{select.innerHTML='<option value="">Enumeration indisponible</option>';select.disabled=true}
@@ -973,6 +992,13 @@ document.addEventListener('click',async(event)=>{
       $('#line-status').textContent='Flux t?l?phone arr?t?';$('#line-substatus').textContent='Cr?ez une nouvelle invitation pour reconnecter le t?l?phone.';
     }
     if(a==='line-pause'&&state.line.socket?.readyState===WebSocket.OPEN){state.line.paused=!state.line.paused;state.line.socket.send(JSON.stringify({type:'pause',paused:state.line.paused}));b.textContent=state.line.paused?'Reprendre':'Pause';$('.line-view')?.classList.toggle('is-paused',state.line.paused)}
+    if(a==='line-delete-object'){
+      const select=$('#line-object'),objectId=select?.value,name=select?.selectedOptions[0]?.textContent;
+      if(!objectId||!confirm('Supprimer définitivement la mémoire PatchCore « '+name+' » et ses photos d’apprentissage ? Les inspections enregistrées resteront intactes.'))return;
+      await api('/patchcore/objects/'+encodeURIComponent(objectId),{method:'DELETE'});
+      if(state.line.objectId===objectId){state.line.objectId=null;state.line.mode='preview'}
+      await refreshLineObjects();$('#line-training-status').textContent='Mémoire supprimée; les inspections enregistrées sont conservées.';
+    }
     if(a==='line-training-start'&&state.line.socket?.readyState===WebSocket.OPEN){const name=$('#line-training-name').value.trim();if(!name){notify('Indiquez le nom de la pièce à apprendre.',true);$('#line-training-name').focus();return}state.line.socket.send(JSON.stringify({type:'start_training',name}))}
     if(a==='line-training-keep'&&state.line.socket?.readyState===WebSocket.OPEN)state.line.socket.send(JSON.stringify({type:'keep_training_photo'}));
     if(a==='line-training-finish'&&state.line.socket?.readyState===WebSocket.OPEN)state.line.socket.send(JSON.stringify({type:'finish_training'}));

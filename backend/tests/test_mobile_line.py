@@ -121,6 +121,9 @@ def test_mobile_capture_persists_image_piece_and_real_result_fields(client, monk
             control.send_json({"type": "capture_piece"})
             assert control.receive_json()["type"] == "capture_queued"
             phone.send_bytes(_jpeg())
+            status = client.get(f"/mobile/{session['token']}/status").json()
+            assert status["camera_connected"] is True
+            assert status["camera_frames_received"] >= 1
             assert control.receive_bytes() == _jpeg()
             inspection = control.receive_json()
             assert inspection["type"] == "inspection_result", inspection
@@ -138,3 +141,16 @@ def test_mobile_capture_persists_image_piece_and_real_result_fields(client, monk
     image = client.get(rows[0]["image_url"])
     assert image.status_code == 200
     assert Image.open(BytesIO(image.content)).format == "JPEG"
+
+
+def test_delete_patchcore_memory_is_scoped_to_learned_object_root(monkeypatch, tmp_path):
+    root = tmp_path / "objects"
+    memory = root / "clou-test"
+    memory.mkdir(parents=True)
+    (memory / "manifest.json").write_text("{}", encoding="utf-8")
+    (memory / "coreset.pt").write_bytes(b"learned memory")
+    monkeypatch.setattr(object_learning, "OBJECT_ROOT", root)
+
+    assert object_learning.delete_object_memory("clou-test") is True
+    assert not memory.exists()
+    assert object_learning.delete_object_memory("clou-test") is False

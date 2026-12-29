@@ -726,8 +726,30 @@ def mobile_analyze_selected_photo(token: str, image: UploadFile = File(...),
         inspection_id=result["id"], event_type="mobile_photo_analyzed",
         details={"inspection_id": result["id"], "detector": result["detections"].get("detector")}))
     db.commit()
-    detections = result["detections"]
+    detections = dict(result["detections"])
     defects = (detections.get("results") or {}).get("defauts") or []
+    defect_guidance = []
+    if detections.get("detector") == "YOLO11":
+        class_names = list(dict.fromkeys(
+            str(defect.get("classe", "")).strip() for defect in defects
+            if isinstance(defect, dict) and str(defect.get("classe", "")).strip()))
+        for class_name in class_names:
+            try:
+                guidance = _rechercher_rag_mesure(db,
+                    f"Défaut de surface acier {class_name}: causes possibles et actions correctives documentées.",
+                    top_k=3)
+            except Exception:
+                logger.exception("RAG mobile indisponible pour la classe %s", class_name)
+                guidance = {"statut": "erreur", "sources": [],
+                            "message": "Recherche documentaire indisponible."}
+            defect_guidance.append({"classe": class_name, "guidance": guidance})
+        detections["mobile_defect_guidance"] = defect_guidance
+        inspection = db.get(models.Inspection, result["id"])
+        if inspection:
+            inspection.detections = detections
+            flag_modified(inspection, "detections")
+            result["detections"] = detections
+        db.commit()
     anomaly = bool(detections.get("is_anomaly")) or detections.get("prediction") == "anomaly" or bool(defects)
     session["verdicts"] += 1
     session["defects"] += int(anomaly)
@@ -743,6 +765,7 @@ def mobile_analyze_selected_photo(token: str, image: UploadFile = File(...),
             "detections": result["detections"], "status": result.get("status"),
             "anomaly": anomaly, "score": score, "verdicts": session["verdicts"],
             "defects": session["defects"],
+            "image_url": f"/mobile/sessions/{token}/captures/{result['id']}/image",
         }), control_loop)
     return result
 
@@ -903,6 +926,24 @@ def patchcore_objects():
     return {"objects": object_learning.list_objects(), "model_family": "PatchCore ResNet18"}
 
 
+@app.delete("/patchcore/objects/{object_id}")
+def delete_patchcore_object(object_id: str):
+    with MOBILE_SESSIONS_LOCK:
+        active_sessions = list(MOBILE_SESSIONS.values())
+    if any(session.get("inspection_object") == object_id or
+           (session.get("training") or {}).get("object_id") == object_id
+           for session in active_sessions):
+        raise HTTPException(status_code=409,
+                            detail="Cette mémoire est utilisée par une session active. Arrêtez-la avant suppression.")
+    try:
+        deleted = object_learning.delete_object_memory(object_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Mémoire d’apprentissage introuvable.")
+    return {"deleted": True, "object_id": object_id}
+
+
 async def _mobile_control_send(session: dict, payload, binary: bool = False):
     control = session.get("control")
     if not control:
@@ -965,6 +1006,8 @@ async def mobile_phone_socket(websocket: WebSocket, token: str):
             if len(payload) > 2 * 1024 * 1024:
                 await websocket.send_json({"type": "frame_ack", "accepted": False, "reason": "jpeg_trop_volumineux"})
                 continue
+            if not session.get("camera_connected"):
+                session["camera_connected"] = True
             session["latest_frame"] = payload
             session["frames"] += 1
             control = session.get("control")

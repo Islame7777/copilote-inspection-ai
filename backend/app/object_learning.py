@@ -2,6 +2,7 @@
 import json
 import io
 import re
+import shutil
 import tempfile
 import unicodedata
 from functools import lru_cache
@@ -146,6 +147,23 @@ def list_objects() -> list[dict]:
         except (OSError, json.JSONDecodeError):
             continue
     return sorted(rows, key=lambda row: row.get("name", "").casefold())
+
+
+def delete_object_memory(object_id: str) -> bool:
+    if not re.fullmatch(r"[a-z0-9-]{1,50}", object_id):
+        raise ValueError("Identifiant de mémoire invalide.")
+    root = OBJECT_ROOT.resolve()
+    target = root / object_id
+    if target.is_symlink():
+        raise ValueError("La mémoire ne peut pas être un lien symbolique.")
+    try:
+        target.resolve().relative_to(root)
+    except ValueError as exc:
+        raise ValueError("La mémoire doit rester dans le dossier PatchCore.") from exc
+    if not target.is_dir() or not (target / "manifest.json").is_file():
+        return False
+    shutil.rmtree(target)
+    return True
 
 
 def inspect_object(image_bytes: bytes, object_id: str, output_dir: str) -> dict:
